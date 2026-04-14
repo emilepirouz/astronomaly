@@ -1,27 +1,193 @@
 import sys
-import param
-import panel as pn
+import time
 from collections import OrderedDict
+from datetime import datetime
+
+import numpy as np
+import panel as pn
+import param
+from bokeh.models import ColumnDataSource, PrintfTickFormatter, Whisker
+from bokeh.plotting import figure
 
 # Constants
 GRID_SIZE = 5
 GRID_PAGE_SIZE = GRID_SIZE * GRID_SIZE
+GRID_GAP = 5  # px between grid cells (inner only)
 DEFAULT_CACHE_MB = 500
-MODE_SINGLE = 'single'
-MODE_GRID = 'grid'
+MODE_SINGLE = "single"
+MODE_GRID = "grid"
+RANDOM_KEY = "__random__"
+FONT = '"IBM Plex Mono", "Courier New", monospace'
+PLOT_TEXT_COLOR = "#2A2A2A"
+DEFAULT_SCATTER_COLORS = [
+    "#1f77b4",
+    "#ff7f0e",
+    "#2ca02c",
+    "#d62728",
+    "#9467bd",
+    "#8c564b",
+    "#e377c2",
+    "#7f7f7f",
+]
+# Viridis-like palette matching the JS frontend's color axis
+VIS_PALETTE = ["#000004", "#2c115f", "#721f81", "#b73779", "#f1605d", "#feb078"]
+
+
+def _style_axes(p: figure) -> None:
+    """Apply IBM Plex Mono font and dark text color to axes."""
+    for axis in [p.xaxis, p.yaxis]:
+        axis.axis_label_text_font = FONT
+        axis.axis_label_text_font_size = "12px"
+        axis.axis_label_text_color = PLOT_TEXT_COLOR
+        axis.axis_label_text_font_style = "normal"
+        axis.major_label_text_font = FONT
+        axis.major_label_text_font_size = "10px"
+        axis.major_label_text_color = PLOT_TEXT_COLOR
+
+
+def _make_light_curve_figure(display_data: dict, width: int, height: int) -> figure:
+    """Build a Bokeh figure for light curve data."""
+    is_thumb = width < 150
+
+    plot_data_type = display_data["plot_data_type"][0]
+    is_mag = plot_data_type == "mag"
+    ylabel = "magnitude" if is_mag else "flux"
+
+    p = figure(
+        width=width,
+        height=height,
+        toolbar_location=None,
+        y_axis_label=None if is_thumb else ylabel,
+        x_axis_label=None if is_thumb else "mjd",
+    )
+    p.background_fill_color = None
+    p.border_fill_color = None
+    p.outline_line_color = "#cccccc"
+    p.grid.grid_line_color = "#e0e0e0"
+    p.grid.grid_line_alpha = 0.5
+
+    if is_mag:
+        p.y_range.flipped = True
+
+    if is_thumb:
+        p.axis.visible = False
+        p.min_border = 2
+    else:
+        _style_axes(p)
+        p.min_border_left = 70
+        p.min_border_bottom = 50
+        p.min_border_right = 30
+        p.min_border_top = 50
+        p.xaxis.formatter = PrintfTickFormatter(format="%7.1f")
+        p.yaxis.formatter = PrintfTickFormatter(format="%7.2f")
+
+    data_lists = display_data["data"]
+    error_lists = display_data["errors"]
+    filter_colors = display_data["filter_colors"]
+    marker_size = 3 if is_thumb else 6
+
+    for i, band_data in enumerate(data_lists):
+        if not band_data:
+            continue
+        times = [pt[0] for pt in band_data]
+        vals = [pt[1] for pt in band_data]
+        color = (
+            filter_colors[i]
+            if filter_colors[i]
+            else DEFAULT_SCATTER_COLORS[i % len(DEFAULT_SCATTER_COLORS)]
+        )
+
+        p.scatter(times, vals, size=marker_size, color=color, alpha=0.8)
+
+        if i < len(error_lists) and error_lists[i]:
+            err_data = error_lists[i]
+            source = ColumnDataSource(
+                data=dict(
+                    base=[e[0] for e in err_data],
+                    lower=[e[1] for e in err_data],
+                    upper=[e[2] for e in err_data],
+                )
+            )
+            whisker = Whisker(
+                source=source,
+                base="base",
+                lower="lower",
+                upper="upper",
+                line_color=color,
+                line_alpha=0.5,
+                upper_head=None,
+                lower_head=None,
+            )
+            p.add_layout(whisker)
+
+    return p
+
+
+def _make_raw_features_figure(display_data: dict, width: int, height: int) -> figure:
+    """Build a Bokeh figure for raw features scatter."""
+    is_thumb = width < 150
+
+    categories = display_data["categories"]
+    data_points = display_data["data"]
+    x_vals = [pt[0] for pt in data_points]
+    y_vals = [pt[1] for pt in data_points]
+
+    p = figure(
+        width=width,
+        height=height,
+        toolbar_location=None,
+        x_axis_label=None if is_thumb else "features",
+        y_axis_label=None,
+    )
+    p.background_fill_color = None
+    p.border_fill_color = None
+    p.outline_line_color = "#cccccc"
+    p.grid.grid_line_color = "#e0e0e0"
+    p.grid.grid_line_alpha = 0.5
+
+    marker_size = 3 if is_thumb else 6
+    p.scatter(x_vals, y_vals, size=marker_size, color="#1f77b4", alpha=0.8)
+
+    if is_thumb:
+        p.axis.visible = False
+        p.min_border = 2
+    else:
+        # Show at most ~10 evenly spaced category labels to avoid overlap
+        n = len(categories)
+        step = max(1, n // 10)
+        shown_ticks = list(range(0, n, step))
+        p.xaxis.ticker = shown_ticks
+        p.xaxis.major_label_overrides = {i: str(categories[i]) for i in shown_ticks}
+        p.xaxis.major_label_orientation = 0.7
+        _style_axes(p)
+        p.min_border_left = 70
+        p.min_border_bottom = 60
+        p.min_border_right = 30
+        p.min_border_top = 40
+        p.yaxis.formatter = PrintfTickFormatter(format="%7.2f")
+
+    return p
+
 
 # Plot Container
 def make_display_pane(display_data, data_type, width=500, height=500):
     """
     Returns the appropriate Panel pane
     """
-    if data_type == 'image':
-        return pn.pane.PNG(display_data, width=width, height=height)
+    if data_type == "image":
+        return pn.pane.PNG(display_data, width=width, height=height, margin=0)
 
-    # TODO: add in the other data types
+    elif data_type == "light_curve":
+        fig = _make_light_curve_figure(display_data, width, height)
+        return pn.pane.Bokeh(fig, margin=0)
+
+    elif data_type == "raw_features":
+        fig = _make_raw_features_figure(display_data, width, height)
+        return pn.pane.Bokeh(fig, margin=0)
 
     else:
-        return pn.pane.Str(f'Unknown data type: {data_type}')
+        return pn.pane.Str(f"Unknown data type: {data_type}", margin=0)
+
 
 # Astronomaly app
 class AstronomalyApp(param.Parameterized):
@@ -33,17 +199,31 @@ class AstronomalyApp(param.Parameterized):
     # Reactive states triggered on changes
     current_index = param.Integer(default=0, bounds=(0, None))
     view_mode = param.ObjectSelector(
-        default=MODE_SINGLE,
-        objects=[MODE_SINGLE, MODE_GRID]
+        default=MODE_SINGLE, objects=[MODE_SINGLE, MODE_GRID]
     )
 
-    def __init__(self, controller, image_size=500, cache_mb=DEFAULT_CACHE_MB, **params):
+    BOX_GAP = 4
+    BOX_STYLE = {
+        "border": "1px solid #2A2A2A",
+        "padding": "8px 10px",
+    }
+
+    def __init__(
+        self,
+        controller,
+        image_size=500,
+        app_width=1300,
+        cache_mb=DEFAULT_CACHE_MB,
+        **params,
+    ):
         super().__init__(**params)
         self.controller = controller
         self.image_size = image_size
+        self.app_width = app_width
+        self._right_panel_width = app_width - image_size - self.BOX_GAP - 85
         self.max_id = controller.get_max_id()
         self.data_type = controller.get_data_type()
-        self.param['current_index'].bounds = (0, self.max_id - 1)
+        self.param["current_index"].bounds = (0, self.max_id - 1)
         self._image_cache = OrderedDict()
         self._cache_bytes = 0
         self._cache_max_bytes = cache_mb * 1024 * 1024
@@ -53,28 +233,55 @@ class AstronomalyApp(param.Parameterized):
         self._grid_cells = {}
         self._selected_local = None
         self._grid_info_id = None
-        self._grid_info_pos = None
+        # Log state
+        self._log_entries: list[str] = []
+        self._log_html = pn.pane.HTML(
+            "",
+            width=self.app_width,
+            margin=0,
+            styles={
+                "font-family": FONT,
+                "font-size": "13px",
+                "color": "#2A2A2A",
+                "text-transform": "lowercase",
+                "line-height": "1.5",
+                "border": "1px solid #2A2A2A",
+                "padding": "8px 10px",
+                "max-height": "260px",
+                "overflow-y": "auto",
+            },
+        )
         self._build_widgets()
+        # Initial sort by raw anomaly score
+        self.controller.sort_ml_scores("score")
+        # Log pipeline summary
+        self._log_pipeline_loaded()
 
-    FONT = '"IBM Plex Mono", "Courier New", monospace'
     BTN_STYLE = [
-        '.bk-btn { height: 36px; padding: 0 12px; font-size: 14px;'
-        ' font-family: "IBM Plex Mono", "Courier New", monospace; text-transform: lowercase;'
-        ' background-color: #787878 !important; color: white !important;'
-        ' border: 1px solid #2A2A2A !important; border-radius: 0 !important; }'
+        ".bk-btn { height: 36px; padding: 0 12px; font-size: 14px;"
+        f" font-family: {FONT}; text-transform: lowercase;"
+        " background-color: #787878 !important; color: white !important;"
+        " border: 1px solid #2A2A2A !important; border-radius: 0 !important; }"
     ]
     LABEL_BTN_STYLE = [
-        '.bk-btn { height: 36px; width: 36px; padding: 0; font-size: 14px;'
-        ' font-family: "IBM Plex Mono", "Courier New", monospace;'
-        ' color: white !important; border: 1px solid #2A2A2A !important; border-radius: 0 !important; }'
-        '.bk-btn-default { background-color: #787878 !important; }'
-        '.bk-btn-danger { background-color: #2A2A2A !important; }'
+        ".bk-btn { height: 36px; width: 36px; padding: 0; font-size: 14px;"
+        f" font-family: {FONT};"
+        " color: white !important; border: 1px solid #2A2A2A !important; border-radius: 0 !important; }"
+        ".bk-btn-default { background-color: #787878 !important; }"
+        ".bk-btn-danger { background-color: #2A2A2A !important; }"
     ]
     INPUT_STYLE = [
-        '.bk-input { height: 36px; font-size: 14px;'
-        ' font-family: "IBM Plex Mono", "Courier New", monospace;'
-        ' border: 1px solid #2A2A2A; border-radius: 0; }'
+        ".bk-input { height: 36px; font-size: 14px;"
+        f" font-family: {FONT};"
+        " border: 1px solid #2A2A2A; border-radius: 0; }"
     ]
+    INFO_STYLE = {
+        "font-size": "14px",
+        "line-height": "1.6",
+        "font-family": FONT,
+        "text-transform": "lowercase",
+        "color": "#2A2A2A",
+    }
 
     # Widget construction
     def _build_widgets(self):
@@ -82,68 +289,408 @@ class AstronomalyApp(param.Parameterized):
 
         # Navigation buttons
         self._btn_prev = pn.widgets.Button(
-            name='<', width=60, stylesheets=self.BTN_STYLE, align='center'
+            name="<",
+            width=60,
+            margin=0,
+            stylesheets=self.BTN_STYLE,
         )
         self._btn_next = pn.widgets.Button(
-            name='>', width=60, stylesheets=self.BTN_STYLE, align='center'
+            name=">",
+            width=60,
+            margin=0,
+            stylesheets=self.BTN_STYLE,
         )
         self._btn_prev.on_click(self._on_prev)
         self._btn_next.on_click(self._on_next)
 
         # Search field — accepts index number or object ID
         self._search_input = pn.widgets.TextInput(
-            name='', placeholder='search',
-            width=160, stylesheets=self.INPUT_STYLE, align='center'
+            name="",
+            placeholder="search",
+            width=160,
+            margin=0,
+            stylesheets=self.INPUT_STYLE,
         )
-        self._search_input.param.watch(self._on_search, 'value')
+        self._search_input.param.watch(self._on_search, "value")
 
         # View mode toggle
         self._btn_toggle = pn.widgets.Button(
-            name='Grid', width=80,
-            stylesheets=self.BTN_STYLE, align='center'
+            name="Grid",
+            width=80,
+            margin=0,
+            stylesheets=self.BTN_STYLE,
         )
         self._btn_toggle.on_click(self._on_toggle)
+
+        # Unlabelled-first toggle
+        self._unlabelled_first = False
+        self._btn_unlabelled = pn.widgets.Button(
+            name="show all",
+            width=180,
+            margin=0,
+            stylesheets=self.BTN_STYLE,
+        )
+        self._btn_unlabelled.on_click(self._on_unlabelled_toggle)
 
         # Label buttons (0–5)
         self._label_btns = []
         for i in range(5):
             btn = pn.widgets.Button(
-                name=str(i), width=40, height=40,
-                button_type='default',
-                stylesheets=self.LABEL_BTN_STYLE, align='center'
+                name=str(i),
+                width=36,
+                height=36,
+                margin=0,
+                button_type="default",
+                stylesheets=self.LABEL_BTN_STYLE,
             )
             btn.on_click(self._make_label_cb(i))
             self._label_btns.append(btn)
 
-        self._label_row = pn.Row(
-            *self._label_btns, align='center', margin=(3, 0),
-            styles={'display': 'flex', 'justify-content': 'center', 'gap': '3px'}
+        self._label_col = pn.Column(
+            *self._label_btns,
+            align="start",
+            margin=0,
+            styles={"gap": "4px"},
         )
+
+        # --- Right panel widgets ---
+
+        # Sort state — track by column key, not index
+        self._sort_col = "score"
+
+        # Metadata display
+        _info_box_css = {
+            **self.BOX_STYLE,
+            "font-family": FONT,
+            "font-size": "14px",
+            "color": "#2A2A2A",
+            "text-transform": "lowercase",
+        }
+        self._metadata_html = pn.pane.HTML(
+            "",
+            margin=0,
+            styles=_info_box_css,
+        )
+
+        # Features display
+        self._features_html = pn.pane.HTML(
+            "",
+            margin=0,
+            styles=_info_box_css,
+        )
+
+    # ------------------------------------------------------------------ #
+    #  Log panel                                                           #
+    # ------------------------------------------------------------------ #
+
+    _LOG_COLORS = {
+        "info": "#2A2A2A",
+        "success": "#2a7e2a",
+        "warning": "#b8860b",
+        "error": "#cc0000",
+    }
+
+    def _log(self, msg: str, level: str = "info") -> None:
+        """Append a timestamped message to the log panel."""
+        ts = datetime.now().strftime("%H:%M:%S")
+        color = self._LOG_COLORS.get(level, "#2A2A2A")
+        entry = (
+            f'<div style="color:{color};">'
+            f'<span style="opacity:0.5;">{ts}</span> {msg}</div>'
+        )
+        self._log_entries.append(entry)
+        self._log_html.object = (
+            "\n".join(self._log_entries) + "<script>{"
+            "let e=document.currentScript.parentElement;"
+            "e.scrollTop=e.scrollHeight;"
+            "}</script>"
+        )
+
+    def _label_count(self) -> int:
+        """Return the number of objects with a human label applied."""
+        scores = self.controller.anomaly_scores
+        if "human_label" not in scores.columns:
+            return 0
+        return int((scores["human_label"] != -1).sum())
+
+    def _log_pipeline_loaded(self) -> None:
+        """Log a summary of the loaded pipeline."""
+        n = self.max_id
+        dtype = self.data_type
+        cols = list(self.controller.get_active_learning_columns())
+        col_names = ", ".join(self.SORT_DISPLAY_NAMES.get(c, c) for c in cols)
+        self._log(
+            f"pipeline loaded — {n} objects, data type: {dtype}, "
+            f"score columns: {col_names}"
+        )
+
+    def log_panel(self):
+        """Return the log panel widget for display in a notebook cell."""
+        return self._log_html
 
     # Label helpers
     def _make_label_cb(self, label_value):
         """Return a click callback that applies the given label to the current object."""
+
         def cb(_event):
             obj_id = self._get_object_id(self.current_index)
             self.controller.set_human_label(obj_id, label_value)
             self._update_label_highlight()
+            count = self._label_count()
+            self._log(
+                f"label {label_value} → {obj_id} ({count}/{self.max_id} labelled)"
+            )
+
         return cb
 
     def _get_current_label(self):
         """Return the human label for the current object, or -1 if unlabelled."""
         scores = self.controller.anomaly_scores
-        if 'human_label' not in scores.columns:
+        if "human_label" not in scores.columns:
             return -1
         obj_id = self._get_object_id(self.current_index)
         if obj_id in scores.index:
-            return int(scores.loc[obj_id, 'human_label'])
+            return int(scores.loc[obj_id, "human_label"])
         return -1
 
     def _update_label_highlight(self):
         """Highlight the button matching the current object's label, or clear all."""
         label = self._get_current_label()
         for i, btn in enumerate(self._label_btns):
-            btn.button_type = 'danger' if i == label else 'default'
+            btn.button_type = "danger" if i == label else "default"
+
+    # Sort helpers
+    SORT_DISPLAY_NAMES = {
+        "score": "raw anomaly score",
+        "trained_score": "active learning score",
+        "predicted_user_score": "predicted user score",
+        "acquisition": "acquisition",
+        "human_label": "human applied labels",
+    }
+
+    def _get_sort_options(self):
+        """Return only currently available sort options as {display_name: column_key}"""
+        cols = self.controller.get_active_learning_columns()
+        options = {}
+        for col_key in cols:
+            label = self.SORT_DISPLAY_NAMES.get(col_key, col_key)
+            options[label] = col_key
+        options["random"] = RANDOM_KEY
+        return options
+
+    def _reset_to_start(self):
+        """Reset to index 0 and force a view rebuild."""
+        if self.current_index == 0:
+            self._update_view()
+        else:
+            self.current_index = 0
+
+    def _apply_sort(self, col):
+        """Sort by the given column key, update state, clear cache, and reset."""
+        self._sort_col = col
+        self._image_cache.clear()
+        self._cache_bytes = 0
+        self._grid_page = None
+        if col == RANDOM_KEY:
+            self.controller.randomise_ml_scores(self._unlabelled_first)
+        else:
+            self.controller.sort_ml_scores(col, self._unlabelled_first)
+        self._reset_to_start()
+
+    def _on_sort_change(self, event):
+        """Handle sort dropdown selection change."""
+        col = event.new
+        display_name = (
+            "random" if col == RANDOM_KEY else self.SORT_DISPLAY_NAMES.get(col, col)
+        )
+        self._log(f"sorted by {display_name}")
+        self._apply_sort(col)
+
+    def _on_unlabelled_toggle(self, event):
+        """Toggle unlabelled-first sorting."""
+        self._unlabelled_first = not self._unlabelled_first
+        self._btn_unlabelled.name = (
+            "unlabelled first" if self._unlabelled_first else "show all"
+        )
+        self._apply_sort(self._sort_col)
+
+    def _on_retrain(self, event):
+        """Run active learning and update sort."""
+        n_labels = self._label_count()
+        # Capture pre-retrain top-10 scores for comparison
+        scores_before = self.controller.anomaly_scores["score"].values.copy()
+        top10_before = np.sort(scores_before)[-10:]
+
+        self._log("retraining active learning...", level="info")
+        t0 = time.time()
+        result = self.controller.run_active_learning()
+        elapsed = time.time() - t0
+
+        if result.get("status") == "success":
+            sort_col = result.get("column_to_sort_by", "score")
+
+            # Post-retrain stats
+            new_col = (
+                sort_col
+                if sort_col in self.controller.anomaly_scores.columns
+                else "score"
+            )
+            scores_after = self.controller.anomaly_scores[new_col].values
+            top10_after = np.sort(scores_after)[-10:]
+            self._log(
+                f"retrain complete — {n_labels} labels used, "
+                f"{elapsed:.1f}s, sorted by {self.SORT_DISPLAY_NAMES.get(sort_col, sort_col)}, "
+                f"top-10 mean: {top10_before.mean():.3f} → {top10_after.mean():.3f}",
+                level="success",
+            )
+            self._apply_sort(sort_col)
+        else:
+            self._log(
+                "retrain failed — no labels have been applied",
+                level="error",
+            )
+
+    def _on_delete_labels(self, event):
+        """Delete all labels immediately."""
+        count = self._label_count()
+        self.controller.delete_labels()
+        self._sort_col = "score"
+        self._apply_sort("score")
+        if count > 0:
+            self._log(
+                f"deleted {count} labels, reset to raw anomaly score", level="warning"
+            )
+        else:
+            self._log("delete labels — no labels to remove", level="info")
+
+    # Right panel content builders
+    _CHAR_PX = 7.8  # approximate width of one character at 14px monospace
+
+    def _format_kv_html(self, data_dict, title, columns=1):
+        """Format a dict as a boxed HTML key-value block.
+
+        Parameters
+        ----------
+        columns : int
+            Number of key-value columns to display side by side.
+        """
+        if not data_dict:
+            return ""
+        items = list(data_dict.items())
+        if columns <= 1:
+            max_key = max(len(str(k)) for k in data_dict.keys())
+            key_w = int(max_key * self._CHAR_PX) + 12
+            rows = "".join(
+                f'<tr><td style="padding:1px 6px 1px 0; opacity:0.6;">{k}</td>'
+                f'<td style="padding:1px 0; overflow-wrap:break-word; word-break:break-all;">{v}</td></tr>'
+                for k, v in items
+            )
+            return (
+                f'<div style="line-height:1.6;">'
+                f'<div style="margin-bottom:6px; font-weight:bold;">{title}</div>'
+                f'<table style="font-size:inherit; font-family:inherit; width:100%; table-layout:fixed;">'
+                f'<col style="width:{key_w}px;"><col>'
+                f"{rows}</table></div>"
+            )
+        else:
+            rows = ""
+            for i in range(0, len(items), columns):
+                cells = ""
+                for j in range(columns):
+                    if i + j < len(items):
+                        k, v = items[i + j]
+                        cells += (
+                            f'<td style="padding:1px 6px 1px 0; opacity:0.6;">{k}</td>'
+                            f'<td style="padding:1px 12px 1px 0;">{v}</td>'
+                        )
+                    else:
+                        cells += "<td></td><td></td>"
+                rows += f"<tr>{cells}</tr>"
+            return (
+                f'<div style="line-height:1.6;">'
+                f'<div style="margin-bottom:6px; font-weight:bold;">{title}</div>'
+                f'<table style="font-size:inherit; font-family:inherit; width:100%;">'
+                f"{rows}</table></div>"
+            )
+
+    def _choose_feature_columns(self, features: dict, available_width: int) -> int:
+        """Fit as many kv-columns as possible into available_width.
+
+        Estimates the pixel width of a single column from the longest
+        key and value strings, using ~7.8px per character at 13px
+        monospace plus padding.
+        """
+        if not features:
+            return 1
+        char_px = 7.8  # approximate width of one character at 13px monospace
+        pad_px = 24  # padding between key, value, and next column
+        max_key = max(len(str(k)) for k in features.keys())
+        max_val = max(len(str(v)) for v in features.values())
+        col_width = (max_key + max_val) * char_px + pad_px
+        n_cols = max(1, int(available_width / col_width))
+        return n_cols
+
+    def _update_right_panel(self):
+        """Update metadata and features for the current object."""
+        obj_id = self._get_object_id(self.current_index)
+        metadata = self.controller.get_metadata(obj_id)
+        features = self.controller.get_features(obj_id)
+        self._metadata_html.object = self._format_kv_html(metadata, "metadata")
+        feat_cols = self._choose_feature_columns(features, self._right_panel_width)
+        self._features_html.object = self._format_kv_html(
+            features, "features", columns=feat_cols
+        )
+
+    def _build_right_panel(self):
+        """Build the right-side column with info panels."""
+        self._update_right_panel()
+        return pn.Column(
+            self._metadata_html,
+            self._features_html,
+            width=self._right_panel_width,
+            margin=(0, 0, 0, self.BOX_GAP),
+            styles={"gap": f"{self.BOX_GAP}px"},
+        )
+
+    def _build_controls_row(self):
+        """Build the sort/retrain/delete controls row."""
+
+        def _fixed_btn(name, width):
+            ss = [
+                self.BTN_STYLE[0] + f" .bk-btn {{ max-width: {width}px !important;"
+                "  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}"
+            ]
+            return pn.widgets.Button(
+                name=name,
+                width=width,
+                margin=0,
+                stylesheets=ss,
+            )
+
+        sort_options = self._get_sort_options()
+        available_values = list(sort_options.values())
+        sort_value = self._sort_col if self._sort_col in available_values else "score"
+        sort_select = pn.widgets.Select(
+            name="",
+            options=sort_options,
+            value=sort_value,
+            width=210,
+            height=36,
+            margin=0,
+            stylesheets=[self.INPUT_STYLE[0] + " label { display: none !important; }"],
+        )
+        sort_select.param.watch(self._on_sort_change, "value")
+        btn_retrain = _fixed_btn("retrain", 100)
+        btn_delete = _fixed_btn("delete labels", 140)
+        btn_retrain.on_click(self._on_retrain)
+        btn_delete.on_click(self._on_delete_labels)
+        return pn.Row(
+            sort_select,
+            btn_retrain,
+            btn_delete,
+            margin=0,
+            styles={"gap": "4px"},
+        )
 
     # Navigation callbacks
     def _on_prev(self, event):
@@ -162,7 +709,7 @@ class AstronomalyApp(param.Parameterized):
 
     def _on_search(self, event):
         """Jump to index (1-based) if numeric, or search by object ID"""
-        query = event.new.strip() if event.new else ''
+        query = event.new.strip() if event.new else ""
         if not query:
             return
         # Try as 1-based index first
@@ -170,7 +717,7 @@ class AstronomalyApp(param.Parameterized):
             val = int(query)
             if 1 <= val <= self.max_id:
                 self.current_index = val - 1
-                self._search_input.value = ''
+                self._search_input.value = ""
                 return
         except ValueError:
             pass
@@ -178,17 +725,17 @@ class AstronomalyApp(param.Parameterized):
         idx = self.controller.get_index_from_original_id(query)
         if idx >= 0:
             self.current_index = idx
-            self._search_input.value = ''
+            self._search_input.value = ""
 
     # View toggle callback
     def _on_toggle(self, event):
         """Toggle between single and grid view"""
         if self.view_mode == MODE_SINGLE:
             self.view_mode = MODE_GRID
-            self._btn_toggle.name = 'Single'
+            self._btn_toggle.name = "Single"
         else:
             self.view_mode = MODE_SINGLE
-            self._btn_toggle.name = 'Grid'
+            self._btn_toggle.name = "Grid"
         self._update_view()
 
     # Calculating grid start position
@@ -212,7 +759,9 @@ class AstronomalyApp(param.Parameterized):
             data = self.controller.get_display_data(obj_id)
             self._image_cache[index] = data
             self._cache_bytes += sys.getsizeof(data)
-            while self._cache_bytes > self._cache_max_bytes and len(self._image_cache) > 1:
+            while (
+                self._cache_bytes > self._cache_max_bytes and len(self._image_cache) > 1
+            ):
                 _, evicted = self._image_cache.popitem(last=False)
                 self._cache_bytes -= sys.getsizeof(evicted)
         return self._image_cache[index]
@@ -225,72 +774,115 @@ class AstronomalyApp(param.Parameterized):
         return make_display_pane(data, self.data_type, width=w, height=h)
 
     def _make_cell(self, obj_pos, thumb, is_selected):
-        """Build a single grid cell with its click button."""
+        """Build a single grid cell with an invisible button overlaid."""
         data = self._get_display_data(obj_pos)
-        img_styles = {'outline': '3px solid #CC0000', 'outline-offset': '-3px'} if is_selected else {}
-        img = pn.pane.PNG(data, width=thumb, height=thumb, styles=img_styles)
+        img_styles = (
+            {"outline": "3px solid #CC0000", "outline-offset": "-3px"}
+            if is_selected
+            else {}
+        )
+        img = make_display_pane(data, self.data_type, width=thumb, height=thumb)
+        if img_styles:
+            img.styles = img_styles
 
         def make_click_cb(pos):
             def cb(_event):
                 if pos == self.current_index:
                     self.view_mode = MODE_SINGLE
-                    self._btn_toggle.name = 'Grid'
+                    self._btn_toggle.name = "Grid"
                 else:
                     self.current_index = pos
                 self._update_view()
+
             return cb
 
         btn = pn.widgets.Button(
-            name='', width=thumb, height=thumb, margin=0,
-            stylesheets=['.bk-btn { opacity: 0; cursor: pointer; width: 100%; height: 100%; }']
+            name="",
+            width=thumb,
+            height=thumb,
+            margin=0,
+            stylesheets=[
+                ".bk-btn { opacity: 0; cursor: pointer; width: 100%;"
+                " height: 100%; }"
+                " :host { position: absolute; top: 0; left: 0;"
+                " z-index: 10; }"
+            ],
         )
         btn.on_click(make_click_cb(obj_pos))
 
         cell = pn.Column(
             img,
-            styles={'margin': '2px'},
-            width=thumb, height=thumb
+            btn,
+            margin=0,
+            width=thumb,
+            height=thumb,
+            styles={"position": "relative"},
         )
-        return cell, btn
+        return cell
 
     # View builders
     def _build_single_view(self):
-        """Build the single object view"""
+        """Build the single object view — boxed layout."""
         image_pane = self._get_display_pane(self.current_index)
-        image_pane.align = 'center'
-        info_w = max(200, len(self._get_object_id(0)) * 12)
-        info_style = 'font-size:14px; line-height:1.5; margin:0; padding:0; font-family:"IBM Plex Mono","Courier New",monospace; text-transform:lowercase; color:#2A2A2A;'
         info_id = pn.pane.HTML(
-            f'<div style="{info_style} text-align:right; width:{info_w}px;">'
-            f'{self._get_object_id(self.current_index)}</div>'
+            f"{self._get_object_id(self.current_index)}"
+            f" | {self.current_index + 1} / {self.max_id}",
+            margin=(4, 0, 0, 0),
+            styles=self.INFO_STYLE,
         )
-        info_div = pn.pane.HTML(
-            f'<div style="{info_style} text-align:center; width:30px;">|</div>'
+        # Image box: image + object ID
+        image_box = pn.Column(
+            image_pane,
+            info_id,
+            margin=0,
+            styles=self.BOX_STYLE,
         )
-        info_pos = pn.pane.HTML(
-            f'<div style="{info_style} text-align:left; width:{info_w}px;">'
-            f'{self.current_index + 1} / {self.max_id}</div>'
-        )
-        info_display = pn.Row(info_id, info_div, info_pos, align='center', margin=(3, 0))
+        # Controls box: nav + sort + unlabelled
         nav_row = pn.Row(
-            self._btn_prev, self._search_input, self._btn_next, self._btn_toggle,
-            align='center', width=self.image_size + 30, margin=(3, 0),
-            styles={'display': 'flex', 'justify-content': 'center', 'gap': '3px'}
+            self._btn_prev,
+            self._search_input,
+            self._btn_next,
+            self._btn_toggle,
+            margin=0,
+            styles={"gap": "4px"},
+        )
+        controls_row = self._build_controls_row()
+        controls_box = pn.Column(
+            nav_row,
+            controls_row,
+            self._btn_unlabelled,
+            margin=0,
+            styles={**self.BOX_STYLE, "gap": "4px"},
+        )
+        # Left column: image box + controls box stacked
+        left_col = pn.Column(
+            image_box,
+            controls_box,
+            margin=0,
+            styles={"gap": f"{self.BOX_GAP}px"},
+        )
+        # Label box
+        label_box = pn.Column(
+            self._label_col,
+            margin=0,
+            styles=self.BOX_STYLE,
         )
         self._update_label_highlight()
-        return pn.Column(
-            image_pane, info_display, nav_row, self._label_row,
-            width=self.image_size + 30, align='center',
-            styles={'gap': '0px'}
+        return pn.Row(
+            left_col,
+            label_box,
+            margin=0,
+            styles={"gap": f"{self.BOX_GAP}px"},
         )
 
     def _build_grid_view(self):
         """
         Full grid build. Stores row/cell references for partial updates.
-        Buttons are placed in a separate absolute-positioned layer over the grid.
+        Each cell contains its own invisible click button (position: absolute
+        inside the cell's position: relative container).
         """
-        thumb = (self.image_size + 30) // GRID_SIZE - 4
-        cell_size = thumb + 4
+        total_gap = GRID_GAP * (GRID_SIZE - 1)
+        thumb = (self.image_size - total_gap) // GRID_SIZE
         start = self._page_start()
         self._grid_page = self._current_page()
         self._grid_rows = []
@@ -298,8 +890,6 @@ class AstronomalyApp(param.Parameterized):
         self._selected_local = self.current_index - start
 
         rows = []
-        btn_items = []
-
         for row in range(GRID_SIZE):
             cells = []
             for col in range(GRID_SIZE):
@@ -307,75 +897,79 @@ class AstronomalyApp(param.Parameterized):
                 local_i = row * GRID_SIZE + col
 
                 if obj_pos >= self.max_id:
-                    cells.append(pn.pane.Str('', width=thumb, height=thumb))
+                    cells.append(pn.pane.Str("", width=thumb, height=thumb))
                     continue
 
-                is_selected = (obj_pos == self.current_index)
-                cell, btn = self._make_cell(obj_pos, thumb, is_selected)
+                is_selected = obj_pos == self.current_index
+                cell = self._make_cell(obj_pos, thumb, is_selected)
                 self._grid_cells[local_i] = (cell, obj_pos)
-
-                # Position the button absolutely over this cell
-                top = row * cell_size
-                left = col * cell_size
-                btn.stylesheets = btn.stylesheets + [
-                    f':host {{ position: absolute; top: {top}px; left: {left}px; z-index: 10; }}'
-                ]
-                btn_items.append(btn)
                 cells.append(cell)
 
-            row_widget = pn.Row(*cells, margin=0)
+            row_widget = pn.Row(
+                *cells,
+                margin=0,
+                styles={"gap": f"{GRID_GAP}px"},
+            )
             self._grid_rows.append(row_widget)
             rows.append(row_widget)
 
-        total_width = cell_size * GRID_SIZE
-        total_height = cell_size * GRID_SIZE
-
-        # Grid image layer
-        img_layer = pn.Column(*rows, margin=0,
-            styles={'position': 'relative'},
-            width=total_width, height=total_height
-        )
-
-        # Button overlay layer
-        btn_layer = pn.Column(
-            *btn_items, margin=0,
-            stylesheets=[':host { position: absolute; top: 0; left: 0; }'],
-            styles={'position': 'absolute', 'top': '0', 'left': '0',
-                    'width': f'{total_width}px', 'height': f'{total_height}px'}
-        )
-
-        # Wrapper holds both layers
         grid = pn.Column(
-            img_layer, btn_layer,
-            styles={'position': 'relative', 'width': f'{total_width}px', 'height': f'{total_height}px'}
+            *rows,
+            margin=0,
+            width=self.image_size,
+            height=self.image_size,
+            styles={"gap": f"{GRID_GAP}px"},
         )
 
-        info_w = max(200, len(self._get_object_id(0)) * 12)
-        info_style = 'font-size:14px; line-height:1.5; margin:0; padding:0; font-family:"IBM Plex Mono","Courier New",monospace; text-transform:lowercase; color:#2A2A2A;'
         self._grid_info_id = pn.pane.HTML(
-            f'<div style="{info_style} text-align:right; width:{info_w}px;">'
-            f'{self._get_object_id(self.current_index)}</div>'
+            f"{self._get_object_id(self.current_index)}"
+            f" | {self.current_index + 1} / {self.max_id}",
+            margin=(4, 0, 0, 0),
+            styles=self.INFO_STYLE,
         )
-        info_div = pn.pane.HTML(
-            f'<div style="{info_style} text-align:center; width:30px;">|</div>'
+        # Grid box: grid + object ID
+        grid_box = pn.Column(
+            grid,
+            self._grid_info_id,
+            margin=0,
+            styles=self.BOX_STYLE,
         )
-        self._grid_info_pos = pn.pane.HTML(
-            f'<div style="{info_style} text-align:left; width:{info_w}px;">'
-            f'{self.current_index + 1} / {self.max_id}</div>'
-        )
-        info_display = pn.Row(self._grid_info_id, info_div, self._grid_info_pos, align='center', margin=(3, 0))
-
+        # Controls box: nav + sort + unlabelled
         nav_row = pn.Row(
-            self._btn_prev, self._search_input, self._btn_next, self._btn_toggle,
-            align='center', width=total_width, margin=(3, 0),
-            styles={'display': 'flex', 'justify-content': 'center', 'gap': '3px'}
+            self._btn_prev,
+            self._search_input,
+            self._btn_next,
+            self._btn_toggle,
+            margin=0,
+            styles={"gap": "4px"},
         )
-
+        controls_row = self._build_controls_row()
+        controls_box = pn.Column(
+            nav_row,
+            controls_row,
+            self._btn_unlabelled,
+            margin=0,
+            styles={**self.BOX_STYLE, "gap": "4px"},
+        )
+        # Left column: grid box + controls box stacked
+        left_col = pn.Column(
+            grid_box,
+            controls_box,
+            margin=0,
+            styles={"gap": f"{self.BOX_GAP}px"},
+        )
+        # Label box
+        label_box = pn.Column(
+            self._label_col,
+            margin=0,
+            styles=self.BOX_STYLE,
+        )
         self._update_label_highlight()
-        return pn.Column(
-            grid, info_display, nav_row, self._label_row,
-            width=total_width, align='center',
-            styles={'gap': '0px'}
+        return pn.Row(
+            left_col,
+            label_box,
+            margin=0,
+            styles={"gap": f"{self.BOX_GAP}px"},
         )
 
     def _grid_nav(self):
@@ -387,7 +981,8 @@ class AstronomalyApp(param.Parameterized):
             self._display.objects = [self._build_grid_view()]
             return
 
-        thumb = (self.image_size + 30) // GRID_SIZE - 4
+        total_gap = GRID_GAP * (GRID_SIZE - 1)
+        thumb = (self.image_size - total_gap) // GRID_SIZE
         start = self._page_start()
         new_local = self.current_index - start
         old_local = self._selected_local
@@ -396,7 +991,7 @@ class AstronomalyApp(param.Parameterized):
         if old_local is not None and old_local in self._grid_cells:
             old_obj_pos = self._grid_cells[old_local][1]
             if old_obj_pos < self.max_id:
-                new_old_cell, _ = self._make_cell(old_obj_pos, thumb, False)
+                new_old_cell = self._make_cell(old_obj_pos, thumb, False)
                 old_row, old_col = divmod(old_local, GRID_SIZE)
                 row_widget = self._grid_rows[old_row]
                 objs = list(row_widget.objects)
@@ -408,7 +1003,7 @@ class AstronomalyApp(param.Parameterized):
         if 0 <= new_local < GRID_PAGE_SIZE:
             new_obj_pos = start + new_local
             if new_obj_pos < self.max_id:
-                new_cell, _ = self._make_cell(new_obj_pos, thumb, True)
+                new_cell = self._make_cell(new_obj_pos, thumb, True)
                 new_row, new_col = divmod(new_local, GRID_SIZE)
                 row_widget = self._grid_rows[new_row]
                 objs = list(row_widget.objects)
@@ -420,15 +1015,9 @@ class AstronomalyApp(param.Parameterized):
 
         # Update info bar
         if self._grid_info_id is not None:
-            info_w = max(200, len(self._get_object_id(0)) * 12)
-            info_style = 'font-size:14px; line-height:1.5; margin:0; padding:0; font-family:"IBM Plex Mono","Courier New",monospace; text-transform:lowercase; color:#2A2A2A;'
             self._grid_info_id.object = (
-                f'<div style="{info_style} text-align:right; width:{info_w}px;">'
-                f'{self._get_object_id(self.current_index)}</div>'
-            )
-            self._grid_info_pos.object = (
-                f'<div style="{info_style} text-align:left; width:{info_w}px;">'
-                f'{self.current_index + 1} / {self.max_id}</div>'
+                f"{self._get_object_id(self.current_index)}"
+                f" | {self.current_index + 1} / {self.max_id}"
             )
 
         self._update_label_highlight()
@@ -471,17 +1060,217 @@ class AstronomalyApp(param.Parameterized):
                 self._display.objects = [self._build_grid_view()]
             else:
                 self._grid_nav()
+        self._update_right_panel()
         pn.state.execute(self._prefetch)
 
     # Public interface
     def view(self):
         """Build and return the full Panel application layout"""
         self._display = pn.Column(self._build_single_view())
-        self.param.watch(
-            lambda e: self._update_view(),
-            ['current_index', 'view_mode']
+        self._right_panel = self._build_right_panel()
+        self.param.watch(lambda e: self._update_view(), ["current_index", "view_mode"])
+        return pn.Row(
+            self._display,
+            self._right_panel,
+            align="start",
+            width=self.app_width,
+            styles={"margin": "0"},
         )
-        return pn.Column(
-            self._display, align='center',
-            styles={'margin': '0 auto'}
+
+    # ------------------------------------------------------------------ #
+    #  Visualisation panel — separate cell output                          #
+    # ------------------------------------------------------------------ #
+
+    def _get_vis_dataframe(self, color_col: str):
+        """Build a DataFrame with x, y, color, id for the scatter plot.
+
+        Works directly from controller.visualisation and anomaly_scores
+        rather than the JSON-serialised get_visualisation_data().
+        """
+        vis = self.controller.visualisation
+        if vis is None:
+            return None
+        df = vis.iloc[:, :2].copy()
+        df.columns = ["x", "y"]
+        df["id"] = df.index.astype(str)
+
+        if color_col and color_col in self.controller.anomaly_scores.columns:
+            colors = self.controller.anomaly_scores.loc[df.index, color_col].astype(
+                float
+            )
+            if color_col == "acquisition":
+                cmin, cmax = colors.min(), colors.max()
+                if cmax > cmin:
+                    colors = (colors - cmin) / (cmax - cmin) * 5
+            df["color"] = colors.values
+        else:
+            df["color"] = 0.5
+        return df
+
+    def _build_vis_points(self, df):
+        """Build an hv.Points element from the visualisation DataFrame."""
+        import holoviews as hv
+
+        return hv.Points(df, kdims=["x", "y"], vdims=["color", "id"])
+
+    def _vis_plot_opts(self, width: int, height: int):
+        """Return the standard opts dict for the visualisation scatter."""
+        return dict(
+            color="color",
+            cmap=VIS_PALETTE,
+            clim=(0, 5),
+            colorbar=True,
+            size=5,
+            alpha=0.7,
+            width=width,
+            height=height,
+            tools=["tap"],
+            active_tools=["tap"],
+            toolbar="above",
+            xlabel="",
+            ylabel="",
+            fontscale=0.9,
+        )
+
+    def visualization(self):
+        """Build and return the visualisation panel for a separate notebook cell.
+
+        Returns a Panel layout with a scatter plot (left) and a clicked-object
+        display area (right). Clicking a point in the scatter shows that
+        object's data, ID, and score.  Uses Selection1D stream + DynamicMap
+        for reliable click handling in JupyterLab.
+        """
+        import holoviews as hv
+        from holoviews import streams
+
+        hv.extension("bokeh", logo=False)
+
+        # Initial data
+        color_col = "score"
+        df = self._get_vis_dataframe(color_col)
+        if df is None:
+            return pn.pane.HTML(
+                "<p>No visualisation data available. " "Run the pipeline first.</p>"
+            )
+
+        vis_w = self.image_size
+        vis_h = vis_w  # square
+        detail_w = self._right_panel_width
+
+        # Build points and apply opts
+        points = self._build_vis_points(df)
+        styled_points = points.opts(**self._vis_plot_opts(vis_w, vis_h))
+
+        # Selection stream — fires when TapTool selects a point
+        sel_stream = streams.Selection1D(source=styled_points)
+
+        # Right-side detail column — image + info below
+        detail_info = pn.pane.HTML(
+            "",
+            visible=False,
+            margin=(2, 0, 0, 0),
+            styles=self.INFO_STYLE,
+        )
+        detail_image = pn.Column(width=detail_w, height=0)
+        detail_col = pn.Column(
+            detail_image,
+            detail_info,
+            width=detail_w,
+            margin=(0, 0, 0, self.BOX_GAP),
+        )
+
+        # DynamicMap callback — updates detail panel and returns a
+        # highlight marker overlay on the selected point.
+        def on_select(index):
+            if not index:
+                return hv.Points([], kdims=["x", "y"])
+
+            i = index[0]
+            if i >= len(df):
+                return hv.Points([], kdims=["x", "y"])
+
+            row = df.iloc[i]
+            obj_id = str(row["id"])
+
+            # Update detail panel (side effect)
+            display_data = self.controller.get_display_data(obj_id)
+            pane = make_display_pane(
+                display_data,
+                self.data_type,
+                width=detail_w,
+                height=detail_w,
+            )
+            score_val = ""
+            if obj_id in self.controller.anomaly_scores.index:
+                score_val = self.controller.anomaly_scores.loc[obj_id, "score"]
+                score_val = f"{float(score_val):.3f}"
+            detail_info.object = f"{obj_id} | score: {score_val}"
+            detail_info.visible = True
+            detail_image.objects = [pane]
+            detail_image.height = detail_w
+
+            # Return a red ring marker on the selected point
+            return hv.Points([(row["x"], row["y"])], kdims=["x", "y"]).opts(
+                color="none",
+                line_color="#CC0000",
+                line_width=2,
+                size=12,
+                marker="circle",
+            )
+
+        highlight = hv.DynamicMap(on_select, streams=[sel_stream])
+        overlay = styled_points * highlight
+        plot_pane = pn.pane.HoloViews(overlay, sizing_mode="fixed")
+
+        # Color-by dropdown
+        col_options = {}
+        for col_key, display_name in self.controller.column_name_dict.items():
+            if col_key in self.controller.anomaly_scores.columns:
+                col_options[display_name] = col_key
+
+        color_select = pn.widgets.Select(
+            name="",
+            options=col_options,
+            value=color_col,
+            width=210,
+            stylesheets=[self.INPUT_STYLE[0] + " label { display: none !important; }"],
+        )
+
+        hint_html = pn.pane.HTML(
+            "",
+            styles={
+                "font-family": FONT,
+                "font-size": "11px",
+                "color": "#888888",
+                "text-transform": "lowercase",
+            },
+        )
+        if len(col_options) < 2:
+            hint_html.object = (
+                "some options only available after running active learning"
+            )
+
+        def on_color_change(event):
+            nonlocal df
+            df = self._get_vis_dataframe(event.new)
+            new_points = self._build_vis_points(df)
+            new_styled = new_points.opts(**self._vis_plot_opts(vis_w, vis_h))
+            sel_stream.source = new_styled
+            new_highlight = hv.DynamicMap(on_select, streams=[sel_stream])
+            plot_pane.object = new_styled * new_highlight
+
+        color_select.param.watch(on_color_change, "value")
+
+        left_col = pn.Column(
+            plot_pane,
+            pn.Row(color_select, hint_html, align="center", margin=(4, 0)),
+            width=vis_w,
+        )
+
+        return pn.Row(
+            left_col,
+            detail_col,
+            align="start",
+            width=self.app_width,
+            styles={"margin": "0"},
         )

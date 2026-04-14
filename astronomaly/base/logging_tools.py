@@ -2,7 +2,7 @@ import logging
 import os
 
 
-def setup_logger(log_directory='', log_filename="astronomaly.log"):
+def setup_logger(log_directory="", log_filename="astronomaly.log"):
     """
     Ensures the system logger is set up correctly. If a FileHandler logger has
     already been attached to the current logger, nothing new is done.
@@ -28,9 +28,9 @@ def setup_logger(log_directory='', log_filename="astronomaly.log"):
             try:
                 flname = h.baseFilename
                 if flname != os.path.join(log_directory, log_filename):
-                    print('Warning: logger already attached to log file:')
+                    print("Warning: logger already attached to log file:")
                     print(flname)
-                    print('Now switching to new log file:')
+                    print("Now switching to new log file:")
                     print(os.path.join(log_directory, log_filename))
                     reset = True
 
@@ -41,15 +41,13 @@ def setup_logger(log_directory='', log_filename="astronomaly.log"):
                 root_logger.handlers = []
 
     if len(root_logger.handlers) == 0:
-        log_formatter = logging.Formatter(
-            "%(asctime)s - %(levelname)s - %(message)s")
+        log_formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
         root_logger.setLevel(logging.INFO)
 
         if not os.path.exists(log_directory):
             os.makedirs(log_directory)
 
-        file_handler = logging.FileHandler(
-            os.path.join(log_directory, log_filename))
+        file_handler = logging.FileHandler(os.path.join(log_directory, log_filename))
         file_handler.setFormatter(log_formatter)
         file_handler.setLevel(logging.INFO)
 
@@ -79,22 +77,22 @@ def format_function_call(func_name, *args, **kwargs):
     str
         Formatted function call
     """
-    out_str = func_name + '('
+    out_str = func_name + "("
 
     if len(args) != 0:
         for a in args:
-            out_str += (str)(a) + ', '
+            out_str += (str)(a) + ", "
     if len(kwargs.keys()) != 0:
         for k in kwargs.keys():
-            out_str += ((str)(k) + '=' + (str)(kwargs[k]) + ', ')
-    if out_str[-2] == ',':
+            out_str += (str)(k) + "=" + (str)(kwargs[k]) + ", "
+    if out_str[-2] == ",":
         out_str = out_str[:-2]
-    out_str += ')'
+    out_str += ")"
 
     return out_str
 
 
-def log(msg, level='INFO'):
+def log(msg, level="INFO"):
     """
     Actually logs a message. Ensures the logger has been set up first.
 
@@ -109,11 +107,11 @@ def log(msg, level='INFO'):
     if len(root_logger.handlers) == 0:
         setup_logger()
 
-    if level == 'ERROR':
+    if level == "ERROR":
         root_logger.error(msg)
-    elif level == 'WARNING':
+    elif level == "WARNING":
         root_logger.warning(msg)
-    elif level == 'DEBUG':
+    elif level == "DEBUG":
         root_logger.debug(msg)
     else:
         root_logger.info(msg)
@@ -143,7 +141,7 @@ def check_if_inputs_same(class_name, local_variables):
     # Try to be somewhat generic allowing for other handlers but this will
     # only return the filename of the first FileHandler object it finds.
     # This should be ok except for weird logging edge cases.
-    flname = ''
+    flname = ""
     checksum = 0
     for h in hdlrs:
         try:
@@ -162,21 +160,21 @@ def check_if_inputs_same(class_name, local_variables):
         func_args = {}
         args_same = False
         for ln in fl.readlines()[::-1]:
-            if class_name + '(' in ln:
+            if class_name + "(" in ln:
                 # To be completely general, the string manipulation has to
                 # be a little complicated
-                stripped_ln = ln.split('-')[-2].split(')')[0].split('(')[-1]
-                the_list = stripped_ln.split('=')
+                stripped_ln = ln.split("-")[-2].split(")")[0].split("(")[-1]
+                the_list = stripped_ln.split("=")
                 kwarg_list = []
 
                 if len(the_list) > 1:
                     for element in the_list:
-                        if ',' not in element:
+                        if "," not in element:
                             kwarg_list.append(element)
                         else:
-                            s = element.split(',')
+                            s = element.split(",")
                             if len(s) > 2:
-                                kwarg_list.append(','.join(s[:-1]))
+                                kwarg_list.append(",".join(s[:-1]))
                             else:
                                 kwarg_list.append(s[0])
                             kwarg_list.append(s[-1])
@@ -188,11 +186,11 @@ def check_if_inputs_same(class_name, local_variables):
                                 key = kwarg_list[k]
                                 value = kwarg_list[k + 1]
                                 func_args[key.strip()] = value.strip()
-                            except ValueError:
+                            except (ValueError, IndexError):
                                 # This happens when there are no arguments
                                 pass
 
-                checksum_ln = ln.split('checksum:')
+                checksum_ln = ln.split("checksum:")
                 if len(checksum_ln) > 1:
                     checksum = int(checksum_ln[-1])
                 else:
@@ -204,8 +202,9 @@ def check_if_inputs_same(class_name, local_variables):
                         args_same = False
                         break
                     else:
-                        if k != "force_rerun" and \
-                                func_args[k] != (str)(local_variables[k]):
+                        if k != "force_rerun" and func_args[k] != (str)(
+                            local_variables[k]
+                        ):
                             args_same = False
                             break
                 break

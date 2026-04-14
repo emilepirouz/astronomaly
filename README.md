@@ -48,7 +48,22 @@ Don't forget to activate the environment:<br>
 Install the code:<br>
 `pip install .`
 
-Run the Galaxy Zoo example:<br>
+#### Option A: Jupyter notebook frontend (recommended)
+
+The Panel-based frontend runs directly inside JupyterLab — no separate server needed.
+
+Install the additional dependencies:<br>
+`pip install panel holoviews hvplot datashader jupyter_bokeh`
+
+Launch JupyterLab:<br>
+`jupyter lab`
+
+Open `notebooks/astronomaly_notebook.ipynb` and run all cells.
+The notebook loads a pipeline script, displays an interactive anomaly scoring view, a visualisation scatter plot, and a log panel.
+To use a different pipeline, change the script path in the `Controller(...)` call.
+
+#### Option B: JavaScript frontend (legacy)
+
 `python astronomaly/frontend/run_server.py astronomaly/scripts/galaxy_zoo_example.py`
 
 After running, you should see output tell you to open your browser at a particular address, usually http://127.0.0.1:5000/.
