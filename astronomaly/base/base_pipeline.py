@@ -41,24 +41,24 @@ class PipelineStage(object):
         """
 
         # This will be the name of the child class, not the parent.
-        self.class_name = type(locals()['self']).__name__
-        self.function_call_signature = \
-            logging_tools.format_function_call(self.class_name,
-                                               *args, **kwargs)
+        self.class_name = type(locals()["self"]).__name__
+        self.function_call_signature = logging_tools.format_function_call(
+            self.class_name, *args, **kwargs
+        )
 
         # Disables the automatic saving of intermediate outputs
-        if 'save_output' in kwargs and kwargs['save_output'] is False:
+        if "save_output" in kwargs and kwargs["save_output"] is False:
             self.save_output = False
         else:
             self.save_output = True
 
         # Handles automatic file reading and writing
-        if 'output_dir' in kwargs:
-            self.output_dir = kwargs['output_dir']
+        if "output_dir" in kwargs:
+            self.output_dir = kwargs["output_dir"]
         else:
-            self.output_dir = './'
+            self.output_dir = "./"
 
-        if 'drop_nans' in kwargs and kwargs['drop_nans'] is False:
+        if "drop_nans" in kwargs and kwargs["drop_nans"] is False:
             self.drop_nans = False
         else:
             self.drop_nans = True
@@ -68,36 +68,40 @@ class PipelineStage(object):
         # is run). That means any class that inherits from this base class
         # will have automated logging.
 
-        logging_tools.setup_logger(log_directory=self.output_dir,
-                                   log_filename='astronomaly.log')
+        logging_tools.setup_logger(
+            log_directory=self.output_dir, log_filename="astronomaly.log"
+        )
 
-        if 'force_rerun' in kwargs and kwargs['force_rerun']:
+        if "force_rerun" in kwargs and kwargs["force_rerun"]:
             self.args_same = False
-            self.checksum = ''
+            self.checksum = ""
         else:
-            self.args_same, self.checksum = \
-                logging_tools.check_if_inputs_same(self.class_name,
-                                                   locals()['kwargs'])
+            self.args_same, self.checksum = logging_tools.check_if_inputs_same(
+                self.class_name, locals()["kwargs"]
+            )
 
-        if 'file_format' in kwargs:
-            self.file_format = kwargs['file_format']
+        if "file_format" in kwargs:
+            self.file_format = kwargs["file_format"]
         else:
-            self.file_format = 'parquet'
+            self.file_format = "parquet"
 
-        self.output_file = path.join(self.output_dir,
-                                     self.class_name + '_output')
-        if self.file_format == 'parquet':
-            if '.parquet' not in self.output_file:
-                self.output_file += '.parquet'
+        self.output_file = path.join(self.output_dir, self.class_name + "_output")
+        if self.file_format == "parquet":
+            if ".parquet" not in self.output_file:
+                self.output_file += ".parquet"
 
         if path.exists(self.output_file) and self.args_same:
             self.previous_output = self.load(self.output_file)
         else:
             self.previous_output = pd.DataFrame(data=[])
+            if self.args_same:
+                # Cached output missing; force re-execution.
+                self.args_same = False
+                self.checksum = ""
 
         self.labels = []
 
-    def save(self, output, filename, file_format=''):
+    def save(self, output, filename, file_format=""):
         """
         Saves the output of this pipeline stage.
 
@@ -116,18 +120,18 @@ class PipelineStage(object):
         if self.save_output:
             # Parquet needs strings as column names
             # (which is good practice anyway)
-            output.columns = output.columns.astype('str')
-            if file_format == 'parquet':
-                if '.parquet' not in filename:
-                    filename += '.parquet'
+            output.columns = output.columns.astype("str")
+            if file_format == "parquet":
+                if ".parquet" not in filename:
+                    filename += ".parquet"
                 output.to_parquet(filename)
 
-            elif file_format == 'csv':
-                if '.csv' not in filename:
-                    filename += '.csv'
+            elif file_format == "csv":
+                if ".csv" not in filename:
+                    filename += ".csv"
                 output.to_csv(filename)
 
-    def load(self, filename, file_format=''):
+    def load(self, filename, file_format=""):
         """
         Loads previous output of this pipeline stage.
 
@@ -146,13 +150,13 @@ class PipelineStage(object):
         if len(file_format) == 0:
             file_format = self.file_format
 
-        if file_format == 'parquet':
-            if '.parquet' not in filename:
-                filename += '.parquet'
+        if file_format == "parquet":
+            if ".parquet" not in filename:
+                filename += ".parquet"
             output = pd.read_parquet(filename)
-        elif file_format == 'csv':
-            if '.csv' not in filename:
-                filename += '.csv'
+        elif file_format == "csv":
+            if ".csv" not in filename:
+                filename += ".csv"
             output = pd.read_csv(filename)
         return output
 
@@ -173,8 +177,7 @@ class PipelineStage(object):
         """
         try:
             hash_per_row = hash_pandas_object(data)
-            total_hash = hash_pandas_object(pd.DataFrame(
-                [hash_per_row.values]))
+            total_hash = hash_pandas_object(pd.DataFrame([hash_per_row.values]))
         except TypeError:
             # Input data is not already a pandas dataframe
             # Most likely it's an image (np.array)
@@ -186,8 +189,11 @@ class PipelineStage(object):
                 total_hash = hash_pandas_object(pd.DataFrame(data))
             except (AttributeError, ValueError) as e:
                 # I'm not sure this could ever happen but just in case
-                logging_tools.log("""Data must be either a pandas dataframe or
-                numpy array""", level='ERROR')
+                logging_tools.log(
+                    """Data must be either a pandas dataframe or
+                numpy array""",
+                    level="ERROR",
+                )
                 raise e
         return int(total_hash.values[0])
 
@@ -216,18 +222,21 @@ class PipelineStage(object):
         if self.args_same and new_checksum == self.checksum:
             # This means we've already run this function for all instances in
             # the input and with the same arguments
-            msg = "Pipeline stage %s previously called " \
-                  "with same arguments and same data. Loading from file. " \
-                  "Use 'force_rerun=True' in init args to override this " \
-                  "behavior." % self.class_name
-            logging_tools.log(msg, level='WARNING')
+            msg = (
+                "Pipeline stage %s previously called "
+                "with same arguments and same data. Loading from file. "
+                "Use 'force_rerun=True' in init args to override this "
+                "behavior." % self.class_name
+            )
+            logging_tools.log(msg, level="WARNING")
             return self.previous_output
         else:
-            msg_string = self.function_call_signature + ' - checksum: ' + \
-                (str)(new_checksum)
+            msg_string = (
+                self.function_call_signature + " - checksum: " + (str)(new_checksum)
+            )
             # print(msg_string)
             logging_tools.log(msg_string)
-            print('Running', self.class_name, '...')
+            print("Running", self.class_name, "...")
             t1 = time.time()
             if self.drop_nans:
                 # This is ok here because everything after feature extraction
@@ -236,7 +245,7 @@ class PipelineStage(object):
             else:
                 output = self._execute_function(data)
             self.save(output, self.output_file)
-            print('Done! Time taken:', (time.time() - t1), 's')
+            print("Done! Time taken:", (time.time() - t1), "s")
             return output
 
     def run_on_dataset(self, dataset=None):
@@ -267,23 +276,28 @@ class PipelineStage(object):
         new_checksum = self.hash_data(dat)
         if not self.args_same or new_checksum != self.checksum:
             # If the arguments have changed we rerun everything
-            msg_string = self.function_call_signature + ' - checksum: ' + \
-                (str)(new_checksum)
+            msg_string = (
+                self.function_call_signature + " - checksum: " + (str)(new_checksum)
+            )
             logging_tools.log(msg_string)
         else:
             # Otherwise we only run instances not already in the output
-            msg = "Pipeline stage %s previously called " \
-                "with same arguments. Loading from file. Will only run " \
-                "for new samples. Use 'force_rerun=True' in init args " \
+            msg = (
+                "Pipeline stage %s previously called "
+                "with same arguments. Loading from file. Will only run "
+                "for new samples. Use 'force_rerun=True' in init args "
                 "to override this behavior." % self.class_name
-            logging_tools.log(msg, level='WARNING')
+            )
+            logging_tools.log(msg, level="WARNING")
 
-        print('Extracting features using', self.class_name, '...')
+        print("Extracting features using", self.class_name, "...")
         t1 = time.time()
         logged_nan_msg = False
-        nan_msg = "NaNs detected in some input data." \
-                  "NaNs will be set to zero. You can change " \
-                  "behaviour by setting drop_nan=False"
+        nan_msg = (
+            "NaNs detected in some input data."
+            "NaNs will be set to zero. You can change "
+            "behaviour by setting drop_nan=False"
+        )
 
         new_index = []
         output = []
@@ -291,7 +305,7 @@ class PipelineStage(object):
         for i in dataset.index:
             if i not in self.previous_output.index or not self.args_same:
                 if n % 100 == 0:
-                    print(n, 'instances completed')
+                    print(n, "instances completed")
                 input_instance = dataset.get_sample(i)
 
                 # Drop any object that's all zeros or all NaNs since it
@@ -307,7 +321,7 @@ class PipelineStage(object):
 
                 if input_instance is None:
                     none_msg = "Input sample is None, skipping sample"
-                    logging_tools.log(none_msg, level='WARNING')
+                    logging_tools.log(none_msg, level="WARNING")
                     continue
 
                 if self.drop_nans:
@@ -317,20 +331,21 @@ class PipelineStage(object):
                             input_instance = np.nan_to_num(input_instance)
                             found_nans = True
                     except TypeError:
-                        # So far I've only found this happens when there are 
+                        # So far I've only found this happens when there are
                         # strings in a DataFrame
                         for col in input_instance.columns:
                             try:
                                 if np.any(np.isnan(input_instance[col])):
-                                    input_instance[col] = \
-                                        np.nan_to_num(input_instance[col])
+                                    input_instance[col] = np.nan_to_num(
+                                        input_instance[col]
+                                    )
                                     found_nans = True
                             except TypeError:
                                 # Probably just a column of strings
                                 pass
                     if not logged_nan_msg and found_nans:
                         print(nan_msg)
-                        logging_tools.log(nan_msg, level='WARNING')
+                        logging_tools.log(nan_msg, level="WARNING")
                         logged_nan_msg = True
                 out = self._execute_function(input_instance)
                 if np.any(np.isnan(out)):
@@ -339,8 +354,7 @@ class PipelineStage(object):
                 new_index.append(i)
             n += 1
 
-        new_output = pd.DataFrame(data=output, index=new_index,
-                                  columns=self.labels)
+        new_output = pd.DataFrame(data=output, index=new_index, columns=self.labels)
 
         index_same = new_output.index.equals(self.previous_output.index)
         if self.args_same and not index_same:
@@ -350,7 +364,7 @@ class PipelineStage(object):
 
         if self.save_output:
             self.save(output, self.output_file)
-        print('Done! Time taken: ', (time.time() - t1), 's')
+        print("Done! Time taken: ", (time.time() - t1), "s")
 
         return output
 

@@ -1088,7 +1088,7 @@ class AstronomalyApp(param.Parameterized):
         rather than the JSON-serialised get_visualisation_data().
         """
         vis = self.controller.visualisation
-        if vis is None:
+        if vis is None or vis.empty or vis.shape[1] < 2:
             return None
         df = vis.iloc[:, :2].copy()
         df.columns = ["x", "y"]
@@ -1171,7 +1171,7 @@ class AstronomalyApp(param.Parameterized):
             margin=(2, 0, 0, 0),
             styles=self.INFO_STYLE,
         )
-        detail_image = pn.Column(width=detail_w, height=0)
+        detail_image = pn.Column(width=self.image_size, height=0)
         detail_col = pn.Column(
             detail_image,
             detail_info,
@@ -1197,8 +1197,8 @@ class AstronomalyApp(param.Parameterized):
             pane = make_display_pane(
                 display_data,
                 self.data_type,
-                width=detail_w,
-                height=detail_w,
+                width=self.image_size,
+                height=self.image_size,
             )
             score_val = ""
             if obj_id in self.controller.anomaly_scores.index:
@@ -1207,7 +1207,7 @@ class AstronomalyApp(param.Parameterized):
             detail_info.object = f"{obj_id} | score: {score_val}"
             detail_info.visible = True
             detail_image.objects = [pane]
-            detail_image.height = detail_w
+            detail_image.height = self.image_size
 
             # Return a red ring marker on the selected point
             return hv.Points([(row["x"], row["y"])], kdims=["x", "y"]).opts(
@@ -1236,20 +1236,6 @@ class AstronomalyApp(param.Parameterized):
             stylesheets=[self.INPUT_STYLE[0] + " label { display: none !important; }"],
         )
 
-        hint_html = pn.pane.HTML(
-            "",
-            styles={
-                "font-family": FONT,
-                "font-size": "11px",
-                "color": "#888888",
-                "text-transform": "lowercase",
-            },
-        )
-        if len(col_options) < 2:
-            hint_html.object = (
-                "some options only available after running active learning"
-            )
-
         def on_color_change(event):
             nonlocal df
             df = self._get_vis_dataframe(event.new)
@@ -1263,7 +1249,7 @@ class AstronomalyApp(param.Parameterized):
 
         left_col = pn.Column(
             plot_pane,
-            pn.Row(color_select, hint_html, align="center", margin=(4, 0)),
+            pn.Row(color_select, align="center", margin=(4, 0)),
             width=vis_w,
         )
 

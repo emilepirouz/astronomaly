@@ -188,19 +188,25 @@ class Controller:
 
     def delete_labels(self):
         """
-        Allows the user to delete all the labels they've applied and start
-        again.  Removes the human_label column entirely and deletes the
-        persisted ml_scores.csv so labels do not reappear on restart.
+        Resets the human-in-the-loop state. Drops the human_label column and
+        every column derived from it (trained_score, predicted_user_score,
+        acquisition) so they disappear from the sort dropdown and metadata
+        panel. Also removes the persisted ml_scores.csv so labels do not
+        reappear on restart.
         """
-        print("Delete labels called")
-        if "human_label" in self.anomaly_scores.columns:
-            self.anomaly_scores.drop(columns=["human_label"], inplace=True)
-        # Remove persisted label file so labels don't reload on restart
+        derived_cols = [
+            "human_label",
+            "trained_score",
+            "predicted_user_score",
+            "acquisition",
+        ]
+        drop_cols = [c for c in derived_cols if c in self.anomaly_scores.columns]
+        if drop_cols:
+            self.anomaly_scores.drop(columns=drop_cols, inplace=True)
         if self.active_learning is not None:
             csv_path = os.path.join(self.active_learning.output_dir, "ml_scores.csv")
             if os.path.exists(csv_path):
                 os.remove(csv_path)
-        print("All user-applied labels have been deleted")
 
     def get_active_learning_columns(self):
         """
