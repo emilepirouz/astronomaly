@@ -1,7 +1,9 @@
 import os
 import sys
+import threading
 import time
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime
 
@@ -230,6 +232,11 @@ class AstronomalyApp(param.Parameterized):
         self._image_cache = OrderedDict()
         self._cache_bytes = 0
         self._cache_max_bytes = cache_mb * 1024 * 1024
+        self._cache_lock = threading.RLock()
+        self._prefetch_inflight: set[int] = set()
+        self._prefetch_executor = ThreadPoolExecutor(
+            max_workers=4, thread_name_prefix="tg7-prefetch"
+        )
         self._debug_timing = debug_timing
         self._timing_buf: list[str] = []
         # Grid state
@@ -799,15 +806,23 @@ class AstronomalyApp(param.Parameterized):
         return str(self.controller.get_original_id_from_index(index))
 
     def _get_display_data(self, index):
-        """Return display data for object, using LRU cache with byte budget"""
-        if index in self._image_cache:
-            with self._time("cache_hit"):
-                self._image_cache.move_to_end(index)
-        else:
-            with self._time("cache_miss_fetch"):
-                obj_id = self._get_object_id(index)
-                data = self.controller.get_display_data(obj_id)
+        """Return display data for object, using LRU cache with byte budget.
+
+        Foreground fetches block on a cache miss. Background prefetch threads
+        share the same cache via _cache_lock; the disk read itself happens
+        outside the lock so other threads can make progress.
+        """
+        with self._cache_lock:
+            if index in self._image_cache:
+                with self._time("cache_hit"):
+                    self._image_cache.move_to_end(index)
+                    return self._image_cache[index]
+        with self._time("cache_miss_fetch"):
+            obj_id = self._get_object_id(index)
+            data = self.controller.get_display_data(obj_id)
+            with self._cache_lock:
                 self._image_cache[index] = data
+                self._image_cache.move_to_end(index)
                 self._cache_bytes += sys.getsizeof(data)
                 while (
                     self._cache_bytes > self._cache_max_bytes
@@ -815,7 +830,7 @@ class AstronomalyApp(param.Parameterized):
                 ):
                     _, evicted = self._image_cache.popitem(last=False)
                     self._cache_bytes -= sys.getsizeof(evicted)
-        return self._image_cache[index]
+                return self._image_cache[index]
 
     def _get_display_pane(self, index, width=None, height=None):
         """Return the display pane for object"""
@@ -1074,31 +1089,67 @@ class AstronomalyApp(param.Parameterized):
         self._update_label_highlight()
 
     # Prefetching
-    def _prefetch(self):
-        """Preload adjacent objects/pages into the LRU cache."""
-        # Always preload adjacent single objects
-        for offset in (-1, 1):
-            idx = (self.current_index + offset) % self.max_id
-            if idx not in self._image_cache:
-                self._get_display_data(idx)
+    PREFETCH_SINGLE_RADIUS = 2
+    PREFETCH_INFLIGHT_CAP = 100
 
-        # Preload the current grid page (ready for toggle) and adjacent pages
+    def _prefetch(self):
+        """Submit a small set of nearby fetches to background threads.
+
+        Returns immediately; foreground click handlers never wait on the
+        submitted futures. Items land in the LRU cache when each worker is
+        done; the next click that needs them sees a cache hit.
+
+        Single mode prefetches a few neighbours of the current index. Grid
+        mode prefetches the previous and next full grid pages.
+        """
         if self.view_mode == MODE_SINGLE:
-            page_start = self._page_start()
-            page_end = min(page_start + GRID_PAGE_SIZE, self.max_id)
-            for idx in range(page_start, page_end):
-                if idx not in self._image_cache:
-                    self._get_display_data(idx)
+            targets = [
+                (self.current_index + d) % self.max_id
+                for d in range(
+                    -self.PREFETCH_SINGLE_RADIUS, self.PREFETCH_SINGLE_RADIUS + 1
+                )
+                if d != 0
+            ]
         else:
             last_page = (self.max_id - 1) // GRID_PAGE_SIZE
             page = self._current_page()
+            targets = []
             for adj_page in (page - 1, page + 1):
                 adj_page = adj_page % (last_page + 1)
                 start = adj_page * GRID_PAGE_SIZE
                 end = min(start + GRID_PAGE_SIZE, self.max_id)
-                for idx in range(start, end):
-                    if idx not in self._image_cache:
-                        self._get_display_data(idx)
+                targets.extend(range(start, end))
+        with self._cache_lock:
+            if len(self._prefetch_inflight) >= self.PREFETCH_INFLIGHT_CAP:
+                return
+            for idx in targets:
+                if idx in self._image_cache or idx in self._prefetch_inflight:
+                    continue
+                self._prefetch_inflight.add(idx)
+                self._prefetch_executor.submit(self._prefetch_one, idx)
+
+    def _prefetch_one(self, idx: int) -> None:
+        """Worker run on a prefetch thread. Idempotent and exception-safe."""
+        try:
+            with self._cache_lock:
+                if idx in self._image_cache:
+                    return
+            obj_id = self._get_object_id(idx)
+            data = self.controller.get_display_data(obj_id)
+            with self._cache_lock:
+                if idx in self._image_cache:
+                    return
+                self._image_cache[idx] = data
+                self._cache_bytes += sys.getsizeof(data)
+                while (
+                    self._cache_bytes > self._cache_max_bytes
+                    and len(self._image_cache) > 1
+                ):
+                    _, evicted = self._image_cache.popitem(last=False)
+                    self._cache_bytes -= sys.getsizeof(evicted)
+        finally:
+            with self._cache_lock:
+                self._prefetch_inflight.discard(idx)
 
     # Reactive update
     def _update_view(self):
