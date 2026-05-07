@@ -1,6 +1,7 @@
 import sys
 import time
 from collections import OrderedDict
+from contextlib import contextmanager
 from datetime import datetime
 
 import numpy as np
@@ -214,6 +215,7 @@ class AstronomalyApp(param.Parameterized):
         image_size=500,
         app_width=1300,
         cache_mb=DEFAULT_CACHE_MB,
+        debug_timing=False,
         **params,
     ):
         super().__init__(**params)
@@ -227,6 +229,8 @@ class AstronomalyApp(param.Parameterized):
         self._image_cache = OrderedDict()
         self._cache_bytes = 0
         self._cache_max_bytes = cache_mb * 1024 * 1024
+        self._debug_timing = debug_timing
+        self._timing_buf: list[str] = []
         # Grid state
         self._grid_page = None
         self._grid_rows = []
@@ -406,6 +410,30 @@ class AstronomalyApp(param.Parameterized):
             "}</script>"
         )
 
+    @contextmanager
+    def _time(self, label: str):
+        """Append `label=Xms` to the timing buffer when debug_timing is on.
+
+        No-op (just yields) when debug_timing is off, so leaving these blocks
+        in production code costs effectively nothing.
+        """
+        if not self._debug_timing:
+            yield
+            return
+        t0 = time.perf_counter()
+        try:
+            yield
+        finally:
+            dt_ms = (time.perf_counter() - t0) * 1000
+            self._timing_buf.append(f"{label}={dt_ms:.1f}ms")
+
+    def _flush_timings(self, op: str) -> None:
+        """Print accumulated timings as one line, then clear the buffer."""
+        if not self._debug_timing or not self._timing_buf:
+            return
+        print(f"[timing] {op}: " + " ".join(self._timing_buf))
+        self._timing_buf = []
+
     def _label_count(self) -> int:
         """Return the number of objects with a human label applied."""
         scores = self.controller.anomaly_scores
@@ -433,13 +461,19 @@ class AstronomalyApp(param.Parameterized):
         """Return a click callback that applies the given label to the current object."""
 
         def cb(_event):
-            obj_id = self._get_object_id(self.current_index)
-            self.controller.set_human_label(obj_id, label_value)
-            self._update_label_highlight()
-            count = self._label_count()
-            self._log(
-                f"label {label_value} → {obj_id} ({count}/{self.max_id} labelled)"
-            )
+            if self._debug_timing:
+                self._timing_buf = []
+            with self._time("label_total"):
+                obj_id = self._get_object_id(self.current_index)
+                with self._time("set_label"):
+                    self.controller.set_human_label(obj_id, label_value)
+                with self._time("highlight"):
+                    self._update_label_highlight()
+                count = self._label_count()
+                self._log(
+                    f"label {label_value} → {obj_id} ({count}/{self.max_id} labelled)"
+                )
+            self._flush_timings(f"label({label_value})")
 
         return cb
 
@@ -633,13 +667,16 @@ class AstronomalyApp(param.Parameterized):
     def _update_right_panel(self):
         """Update metadata and features for the current object."""
         obj_id = self._get_object_id(self.current_index)
-        metadata = self.controller.get_metadata(obj_id)
-        features = self.controller.get_features(obj_id)
-        self._metadata_html.object = self._format_kv_html(metadata, "metadata")
-        feat_cols = self._choose_feature_columns(features, self._right_panel_width)
-        self._features_html.object = self._format_kv_html(
-            features, "features", columns=feat_cols
-        )
+        with self._time("get_metadata"):
+            metadata = self.controller.get_metadata(obj_id)
+        with self._time("get_features"):
+            features = self.controller.get_features(obj_id)
+        with self._time("format_html"):
+            self._metadata_html.object = self._format_kv_html(metadata, "metadata")
+            feat_cols = self._choose_feature_columns(features, self._right_panel_width)
+            self._features_html.object = self._format_kv_html(
+                features, "features", columns=feat_cols
+            )
 
     def _build_right_panel(self):
         """Build the right-side column with info panels."""
@@ -753,17 +790,20 @@ class AstronomalyApp(param.Parameterized):
     def _get_display_data(self, index):
         """Return display data for object, using LRU cache with byte budget"""
         if index in self._image_cache:
-            self._image_cache.move_to_end(index)
+            with self._time("cache_hit"):
+                self._image_cache.move_to_end(index)
         else:
-            obj_id = self._get_object_id(index)
-            data = self.controller.get_display_data(obj_id)
-            self._image_cache[index] = data
-            self._cache_bytes += sys.getsizeof(data)
-            while (
-                self._cache_bytes > self._cache_max_bytes and len(self._image_cache) > 1
-            ):
-                _, evicted = self._image_cache.popitem(last=False)
-                self._cache_bytes -= sys.getsizeof(evicted)
+            with self._time("cache_miss_fetch"):
+                obj_id = self._get_object_id(index)
+                data = self.controller.get_display_data(obj_id)
+                self._image_cache[index] = data
+                self._cache_bytes += sys.getsizeof(data)
+                while (
+                    self._cache_bytes > self._cache_max_bytes
+                    and len(self._image_cache) > 1
+                ):
+                    _, evicted = self._image_cache.popitem(last=False)
+                    self._cache_bytes -= sys.getsizeof(evicted)
         return self._image_cache[index]
 
     def _get_display_pane(self, index, width=None, height=None):
@@ -1052,16 +1092,25 @@ class AstronomalyApp(param.Parameterized):
     # Reactive update
     def _update_view(self):
         """Rebuild the current view and push it to the display container"""
-        if self.view_mode == MODE_SINGLE:
-            self._grid_page = None
-            self._display.objects = [self._build_single_view()]
-        else:
-            if self._grid_page != self._current_page():
-                self._display.objects = [self._build_grid_view()]
+        if self._debug_timing:
+            self._timing_buf = []
+        with self._time("update_view"):
+            if self.view_mode == MODE_SINGLE:
+                self._grid_page = None
+                with self._time("build_single"):
+                    self._display.objects = [self._build_single_view()]
             else:
-                self._grid_nav()
-        self._update_right_panel()
-        pn.state.execute(self._prefetch)
+                if self._grid_page != self._current_page():
+                    with self._time("build_grid"):
+                        self._display.objects = [self._build_grid_view()]
+                else:
+                    with self._time("grid_nav"):
+                        self._grid_nav()
+            with self._time("right_panel"):
+                self._update_right_panel()
+            with self._time("schedule_prefetch"):
+                pn.state.execute(self._prefetch)
+        self._flush_timings(f"nav→{self.current_index}")
 
     # Public interface
     def view(self):
