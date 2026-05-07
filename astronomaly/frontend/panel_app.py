@@ -1,3 +1,4 @@
+import os
 import sys
 import time
 from collections import OrderedDict
@@ -427,7 +428,7 @@ class AstronomalyApp(param.Parameterized):
             dt_ms = (time.perf_counter() - t0) * 1000
             self._timing_buf.append(f"{label}={dt_ms:.1f}ms")
 
-    _TIMING_FILE = "/tmp/tg7_timings.log"
+    _TIMING_FILE = os.path.expanduser("~/workspace/tg7_timings.log")
 
     def _flush_timings(self, op: str) -> None:
         """Emit accumulated timings to the activity log panel and a file."""
