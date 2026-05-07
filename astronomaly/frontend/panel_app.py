@@ -427,11 +427,21 @@ class AstronomalyApp(param.Parameterized):
             dt_ms = (time.perf_counter() - t0) * 1000
             self._timing_buf.append(f"{label}={dt_ms:.1f}ms")
 
+    _TIMING_FILE = "/tmp/tg7_timings.log"
+
     def _flush_timings(self, op: str) -> None:
-        """Print accumulated timings as one line, then clear the buffer."""
+        """Emit accumulated timings to the activity log panel and a file."""
         if not self._debug_timing or not self._timing_buf:
             return
-        print(f"[timing] {op}: " + " ".join(self._timing_buf))
+        line = f"[timing] {op}: " + " ".join(self._timing_buf)
+        self._log(line)
+        try:
+            with open(self._TIMING_FILE, "a") as fh:
+                fh.write(
+                    f"{datetime.now().isoformat(timespec='milliseconds')} {line}\n"
+                )
+        except OSError:
+            pass
         self._timing_buf = []
 
     def _label_count(self) -> int:
