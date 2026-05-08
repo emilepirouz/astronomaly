@@ -217,10 +217,11 @@ class AstronomalyApp(param.Parameterized):
     def __init__(
         self,
         controller,
-        image_size=500,
-        app_width=1300,
-        cache_mb=DEFAULT_CACHE_MB,
-        debug_timing=False,
+        image_size: int = 500,
+        app_width: int = 1300,
+        cache_mb: int = DEFAULT_CACHE_MB,
+        thumb_cache_mb: int = 50,
+        debug_timing: bool = False,
         **params,
     ):
         super().__init__(**params)
@@ -231,12 +232,12 @@ class AstronomalyApp(param.Parameterized):
         self.max_id = controller.get_max_id()
         self.data_type = controller.get_data_type()
         self.param["current_index"].bounds = (0, self.max_id - 1)
-        self._image_cache = OrderedDict()
+        self._image_cache: OrderedDict = OrderedDict()
         self._cache_bytes = 0
         self._cache_max_bytes = cache_mb * 1024 * 1024
         self._thumb_cache: OrderedDict = OrderedDict()
         self._thumb_cache_bytes = 0
-        self._thumb_cache_max_bytes = 50 * 1024 * 1024
+        self._thumb_cache_max_bytes = thumb_cache_mb * 1024 * 1024
         self._cache_lock = threading.RLock()
         self._prefetch_inflight: set[int] = set()
         self._prefetch_executor = ThreadPoolExecutor(
@@ -425,10 +426,9 @@ class AstronomalyApp(param.Parameterized):
 
     @contextmanager
     def _time(self, label: str):
-        """Append `label=Xms` to the timing buffer when debug_timing is on.
+        """Append ``label=Xms`` to the timing buffer when debug_timing is on.
 
-        No-op (just yields) when debug_timing is off, so leaving these blocks
-        in production code costs effectively nothing.
+        No-op when debug_timing is off.
         """
         if not self._debug_timing:
             yield
@@ -443,13 +443,10 @@ class AstronomalyApp(param.Parameterized):
     _TIMING_FILE = os.path.expanduser("~/workspace/tg7_timings.log")
 
     def _flush_timings(self, op: str) -> None:
-        """Append accumulated timings to a file. No log-panel update here.
+        """Write the accumulated timing buffer as one line to ``_TIMING_FILE``.
 
-        Writing to self._log triggers a Bokeh model attachment that conflicts
-        with other documents in the same JupyterLab page (e.g. Panel Preview),
-        raising "Models must be owned by only a single document". The file is
-        the safe surface; tail it via `tail -F ~/workspace/tg7_timings.log`
-        from a terminal if you want live output.
+        Tail the file to watch live output:
+        ``tail -F ~/workspace/tg7_timings.log``.
         """
         if not self._debug_timing or not self._timing_buf:
             return
@@ -818,12 +815,12 @@ class AstronomalyApp(param.Parameterized):
         """Return the object ID string"""
         return str(self.controller.get_original_id_from_index(index))
 
-    def _get_display_data(self, index):
-        """Return display data for object, using LRU cache with byte budget.
+    def _get_display_data(self, index: int):
+        """Return display data for ``index`` from the LRU image cache.
 
         Foreground fetches block on a cache miss. Background prefetch threads
-        share the same cache via _cache_lock; the disk read itself happens
-        outside the lock so other threads can make progress.
+        share the cache via ``_cache_lock``; the disk read happens outside
+        the lock so other threads can progress.
         """
         with self._cache_lock:
             if index in self._image_cache:
@@ -845,18 +842,14 @@ class AstronomalyApp(param.Parameterized):
                     self._cache_bytes -= sys.getsizeof(evicted)
                 return self._image_cache[index]
 
-    def _get_thumbnail_data(self, index: int, thumb_size: int):
-        """Return resized PNG bytes for grid-cell display.
+    def _get_cell_data(self, index: int, thumb_size: int):
+        """Return cell-display data for the given index.
 
-        For image data, decodes the full PNG, resizes to thumb_size with
-        Lanczos resampling, and re-encodes. The result is cached in a
-        separate LRU keyed by (index, thumb_size). Avoids shipping
-        full-resolution images down the wire when the grid only renders
-        96x96 thumbnails — and avoids the equivalent upload that Bokeh's
-        bidirectional state sync would otherwise produce.
+        For image data, returns PNG bytes resized to ``thumb_size`` (Lanczos),
+        cached in a separate LRU keyed by ``(index, thumb_size)``.
 
-        For non-image data types (light_curve, raw_features) the data is
-        already small structured payloads, so we pass through.
+        For non-image data types, returns the full structured payload from
+        ``_get_display_data`` unchanged.
         """
         if self.data_type != "image":
             return self._get_display_data(index)
@@ -898,9 +891,9 @@ class AstronomalyApp(param.Parameterized):
         data = self._get_display_data(index)
         return make_display_pane(data, self.data_type, width=w, height=h)
 
-    def _make_cell(self, obj_pos, thumb, is_selected):
+    def _make_cell(self, obj_pos: int, thumb: int, is_selected: bool):
         """Build a single grid cell with an invisible button overlaid."""
-        data = self._get_thumbnail_data(obj_pos, thumb)
+        data = self._get_cell_data(obj_pos, thumb)
         img_styles = (
             {"outline": "3px solid #CC0000", "outline-offset": "-3px"}
             if is_selected
@@ -1000,13 +993,12 @@ class AstronomalyApp(param.Parameterized):
         )
 
     def _build_grid_view(self):
+        """Full grid build.
+
+        Stores row/cell references for partial updates. Each cell contains
+        its own invisible click button overlaid on the thumbnail.
         """
-        Full grid build. Stores row/cell references for partial updates.
-        Each cell contains its own invisible click button (position: absolute
-        inside the cell's position: relative container).
-        """
-        total_gap = GRID_GAP * (GRID_SIZE - 1)
-        thumb = (self.image_size - total_gap) // GRID_SIZE
+        thumb = self._grid_thumb_size()
         start = self._page_start()
         self._grid_page = self._current_page()
         self._grid_rows = []
@@ -1097,16 +1089,15 @@ class AstronomalyApp(param.Parameterized):
         )
 
     def _grid_nav(self):
-        """
-        Partial update: replace only the two changed cells in their rows.
-        Falls back to full rebuild on page turn.
+        """Partial update: replace the two changed cells in their rows.
+
+        Falls back to a full rebuild on a page turn.
         """
         if self._grid_page != self._current_page():
             self._display.objects = [self._build_grid_view()]
             return
 
-        total_gap = GRID_GAP * (GRID_SIZE - 1)
-        thumb = (self.image_size - total_gap) // GRID_SIZE
+        thumb = self._grid_thumb_size()
         start = self._page_start()
         new_local = self.current_index - start
         old_local = self._selected_local
@@ -1155,17 +1146,17 @@ class AstronomalyApp(param.Parameterized):
         total_gap = GRID_GAP * (GRID_SIZE - 1)
         return (self.image_size - total_gap) // GRID_SIZE
 
-    def _prefetch(self):
-        """Submit a small set of nearby fetches to background threads.
+    def _prefetch(self) -> None:
+        """Submit nearby fetches to the background executor.
 
-        Returns immediately; foreground click handlers never wait on the
-        submitted futures. Items land in the LRU cache when each worker is
-        done; the next click that needs them sees a cache hit.
+        Single mode targets ``±PREFETCH_SINGLE_RADIUS`` neighbours plus the
+        current grid page. Grid mode targets the previous and next pages.
+        Returns immediately; submission is non-blocking and idempotent —
+        already-inflight or already-cached items are skipped.
 
-        Single mode prefetches a few neighbours of the current index AND
-        the current grid page (so a toggle to grid hits a fully warm
-        thumbnail cache). Grid mode prefetches the previous and next full
-        grid pages.
+        Inflight is tracked by ``idx`` alone (not ``(idx, thumb_size)``)
+        because the worker handles both image fetch and thumbnail build,
+        and the grid thumbnail size is fixed per app instance.
         """
         if self.view_mode == MODE_SINGLE:
             targets = [
@@ -1197,11 +1188,11 @@ class AstronomalyApp(param.Parameterized):
                 self._prefetch_executor.submit(self._prefetch_one, idx)
 
     def _prefetch_one(self, idx: int) -> None:
-        """Worker run on a prefetch thread. Idempotent and exception-safe.
+        """Worker: ensure full image and grid thumbnail are cached for ``idx``.
 
-        Ensures the full image is cached (cheap if already there) and then
-        builds the grid-cell thumbnail so a future toggle-to-grid renders
-        without per-cell PIL work on the foreground thread.
+        Idempotent and exception-safe. Skips the disk read if the full
+        image is already cached, but still builds the thumbnail if the
+        thumbnail cache is missing it.
         """
         try:
             with self._cache_lock:
@@ -1220,7 +1211,7 @@ class AstronomalyApp(param.Parameterized):
                             _, evicted = self._image_cache.popitem(last=False)
                             self._cache_bytes -= sys.getsizeof(evicted)
             if self.data_type == "image":
-                self._get_thumbnail_data(idx, self._grid_thumb_size())
+                self._get_cell_data(idx, self._grid_thumb_size())
         finally:
             with self._cache_lock:
                 self._prefetch_inflight.discard(idx)
@@ -1252,9 +1243,8 @@ class AstronomalyApp(param.Parameterized):
     def view(self):
         """Build and return the full Panel application layout.
 
-        Submits the first prefetch immediately so that the thumbnail cache
-        for the current grid page is warm by the time the user toggles —
-        without this, the first toggle pays a cold ~9 s fetch+resize cost.
+        Triggers an initial prefetch so the thumbnail cache for the current
+        grid page is warm before the first toggle.
         """
         self._display = pn.Column(self._build_single_view())
         self._right_panel = self._build_right_panel()
