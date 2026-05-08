@@ -1,3 +1,4 @@
+import io
 import os
 import sys
 import threading
@@ -12,6 +13,7 @@ import panel as pn
 import param
 from bokeh.models import ColumnDataSource, PrintfTickFormatter, Whisker
 from bokeh.plotting import figure
+from PIL import Image
 
 # Constants
 GRID_SIZE = 5
@@ -232,6 +234,9 @@ class AstronomalyApp(param.Parameterized):
         self._image_cache = OrderedDict()
         self._cache_bytes = 0
         self._cache_max_bytes = cache_mb * 1024 * 1024
+        self._thumb_cache: OrderedDict = OrderedDict()
+        self._thumb_cache_bytes = 0
+        self._thumb_cache_max_bytes = 50 * 1024 * 1024
         self._cache_lock = threading.RLock()
         self._prefetch_inflight: set[int] = set()
         self._prefetch_executor = ThreadPoolExecutor(
@@ -547,6 +552,9 @@ class AstronomalyApp(param.Parameterized):
         """Sort by the given column key, update state, clear cache, and reset."""
         self._sort_col = col
         self._image_cache.clear()
+        self._thumb_cache.clear()
+        self._cache_bytes = 0
+        self._thumb_cache_bytes = 0
         self._cache_bytes = 0
         self._grid_page = None
         if col == RANDOM_KEY:
@@ -837,6 +845,47 @@ class AstronomalyApp(param.Parameterized):
                     self._cache_bytes -= sys.getsizeof(evicted)
                 return self._image_cache[index]
 
+    def _get_thumbnail_data(self, index: int, thumb_size: int):
+        """Return resized PNG bytes for grid-cell display.
+
+        For image data, decodes the full PNG, resizes to thumb_size with
+        Lanczos resampling, and re-encodes. The result is cached in a
+        separate LRU keyed by (index, thumb_size). Avoids shipping
+        full-resolution images down the wire when the grid only renders
+        96x96 thumbnails — and avoids the equivalent upload that Bokeh's
+        bidirectional state sync would otherwise produce.
+
+        For non-image data types (light_curve, raw_features) the data is
+        already small structured payloads, so we pass through.
+        """
+        if self.data_type != "image":
+            return self._get_display_data(index)
+
+        cache_key = (index, thumb_size)
+        with self._cache_lock:
+            if cache_key in self._thumb_cache:
+                with self._time("thumb_hit"):
+                    self._thumb_cache.move_to_end(cache_key)
+                    return self._thumb_cache[cache_key]
+        with self._time("thumb_build"):
+            full_bytes = self._get_display_data(index)
+            img = Image.open(io.BytesIO(full_bytes))
+            img.thumbnail((thumb_size, thumb_size), Image.LANCZOS)
+            buf = io.BytesIO()
+            img.save(buf, format="PNG", optimize=True)
+            thumb_bytes = buf.getvalue()
+            with self._cache_lock:
+                self._thumb_cache[cache_key] = thumb_bytes
+                self._thumb_cache.move_to_end(cache_key)
+                self._thumb_cache_bytes += sys.getsizeof(thumb_bytes)
+                while (
+                    self._thumb_cache_bytes > self._thumb_cache_max_bytes
+                    and len(self._thumb_cache) > 1
+                ):
+                    _, evicted = self._thumb_cache.popitem(last=False)
+                    self._thumb_cache_bytes -= sys.getsizeof(evicted)
+                return thumb_bytes
+
     def _get_display_pane(self, index, width=None, height=None):
         """Return the display pane for object"""
         w = width or self.image_size
@@ -846,7 +895,7 @@ class AstronomalyApp(param.Parameterized):
 
     def _make_cell(self, obj_pos, thumb, is_selected):
         """Build a single grid cell with an invisible button overlaid."""
-        data = self._get_display_data(obj_pos)
+        data = self._get_thumbnail_data(obj_pos, thumb)
         img_styles = (
             {"outline": "3px solid #CC0000", "outline-offset": "-3px"}
             if is_selected
