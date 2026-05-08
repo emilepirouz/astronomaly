@@ -868,8 +868,13 @@ class AstronomalyApp(param.Parameterized):
                     self._thumb_cache.move_to_end(cache_key)
                     return self._thumb_cache[cache_key]
         with self._time("thumb_build"):
-            full_bytes = self._get_display_data(index)
-            img = Image.open(io.BytesIO(full_bytes))
+            full_data = self._get_display_data(index)
+            raw = (
+                full_data.getvalue()
+                if hasattr(full_data, "getvalue")
+                else bytes(full_data)
+            )
+            img = Image.open(io.BytesIO(raw))
             img.thumbnail((thumb_size, thumb_size), Image.LANCZOS)
             buf = io.BytesIO()
             img.save(buf, format="PNG", optimize=True)
