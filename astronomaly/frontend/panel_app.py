@@ -1250,10 +1250,16 @@ class AstronomalyApp(param.Parameterized):
 
     # Public interface
     def view(self):
-        """Build and return the full Panel application layout"""
+        """Build and return the full Panel application layout.
+
+        Submits the first prefetch immediately so that the thumbnail cache
+        for the current grid page is warm by the time the user toggles —
+        without this, the first toggle pays a cold ~9 s fetch+resize cost.
+        """
         self._display = pn.Column(self._build_single_view())
         self._right_panel = self._build_right_panel()
         self.param.watch(lambda e: self._update_view(), ["current_index", "view_mode"])
+        self._prefetch()
         return pn.Row(
             self._display,
             self._right_panel,
