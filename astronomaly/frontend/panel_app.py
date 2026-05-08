@@ -438,11 +438,17 @@ class AstronomalyApp(param.Parameterized):
     _TIMING_FILE = os.path.expanduser("~/workspace/tg7_timings.log")
 
     def _flush_timings(self, op: str) -> None:
-        """Emit accumulated timings to the activity log panel and a file."""
+        """Append accumulated timings to a file. No log-panel update here.
+
+        Writing to self._log triggers a Bokeh model attachment that conflicts
+        with other documents in the same JupyterLab page (e.g. Panel Preview),
+        raising "Models must be owned by only a single document". The file is
+        the safe surface; tail it via `tail -F ~/workspace/tg7_timings.log`
+        from a terminal if you want live output.
+        """
         if not self._debug_timing or not self._timing_buf:
             return
         line = f"[timing] {op}: " + " ".join(self._timing_buf)
-        self._log(line)
         try:
             with open(self._TIMING_FILE, "a") as fh:
                 fh.write(
@@ -791,7 +797,6 @@ class AstronomalyApp(param.Parameterized):
         else:
             self.view_mode = MODE_SINGLE
             self._btn_toggle.name = "Grid"
-        self._update_view()
 
     # Calculating grid start position
     def _current_page(self):
@@ -858,7 +863,6 @@ class AstronomalyApp(param.Parameterized):
                     self._btn_toggle.name = "Grid"
                 else:
                     self.current_index = pos
-                self._update_view()
 
             return cb
 
