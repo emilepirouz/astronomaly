@@ -1,11 +1,9 @@
 import io
-import os
 import sys
 import threading
 import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from datetime import datetime
 
 import numpy as np
@@ -221,7 +219,6 @@ class AstronomalyApp(param.Parameterized):
         app_width: int = 1300,
         cache_mb: int = DEFAULT_CACHE_MB,
         thumb_cache_mb: int = 50,
-        debug_timing: bool = False,
         **params,
     ):
         super().__init__(**params)
@@ -243,8 +240,6 @@ class AstronomalyApp(param.Parameterized):
         self._prefetch_executor = ThreadPoolExecutor(
             max_workers=4, thread_name_prefix="tg7-prefetch"
         )
-        self._debug_timing = debug_timing
-        self._timing_buf: list[str] = []
         # Grid state
         self._grid_page = None
         self._grid_rows = []
@@ -424,42 +419,6 @@ class AstronomalyApp(param.Parameterized):
             "}</script>"
         )
 
-    @contextmanager
-    def _time(self, label: str):
-        """Append ``label=Xms`` to the timing buffer when debug_timing is on.
-
-        No-op when debug_timing is off.
-        """
-        if not self._debug_timing:
-            yield
-            return
-        t0 = time.perf_counter()
-        try:
-            yield
-        finally:
-            dt_ms = (time.perf_counter() - t0) * 1000
-            self._timing_buf.append(f"{label}={dt_ms:.1f}ms")
-
-    _TIMING_FILE = os.path.expanduser("~/workspace/tg7_timings.log")
-
-    def _flush_timings(self, op: str) -> None:
-        """Write the accumulated timing buffer as one line to ``_TIMING_FILE``.
-
-        Tail the file to watch live output:
-        ``tail -F ~/workspace/tg7_timings.log``.
-        """
-        if not self._debug_timing or not self._timing_buf:
-            return
-        line = f"[timing] {op}: " + " ".join(self._timing_buf)
-        try:
-            with open(self._TIMING_FILE, "a") as fh:
-                fh.write(
-                    f"{datetime.now().isoformat(timespec='milliseconds')} {line}\n"
-                )
-        except OSError:
-            pass
-        self._timing_buf = []
-
     def _label_count(self) -> int:
         """Return the number of objects with a human label applied."""
         scores = self.controller.anomaly_scores
@@ -487,19 +446,13 @@ class AstronomalyApp(param.Parameterized):
         """Return a click callback that applies the given label to the current object."""
 
         def cb(_event):
-            if self._debug_timing:
-                self._timing_buf = []
-            with self._time("label_total"):
-                obj_id = self._get_object_id(self.current_index)
-                with self._time("set_label"):
-                    self.controller.set_human_label(obj_id, label_value)
-                with self._time("highlight"):
-                    self._update_label_highlight()
-                count = self._label_count()
-                self._log(
-                    f"label {label_value} → {obj_id} ({count}/{self.max_id} labelled)"
-                )
-            self._flush_timings(f"label({label_value})")
+            obj_id = self._get_object_id(self.current_index)
+            self.controller.set_human_label(obj_id, label_value)
+            self._update_label_highlight()
+            count = self._label_count()
+            self._log(
+                f"label {label_value} → {obj_id} ({count}/{self.max_id} labelled)"
+            )
 
         return cb
 
@@ -696,16 +649,13 @@ class AstronomalyApp(param.Parameterized):
     def _update_right_panel(self):
         """Update metadata and features for the current object."""
         obj_id = self._get_object_id(self.current_index)
-        with self._time("get_metadata"):
-            metadata = self.controller.get_metadata(obj_id)
-        with self._time("get_features"):
-            features = self.controller.get_features(obj_id)
-        with self._time("format_html"):
-            self._metadata_html.object = self._format_kv_html(metadata, "metadata")
-            feat_cols = self._choose_feature_columns(features, self._right_panel_width)
-            self._features_html.object = self._format_kv_html(
-                features, "features", columns=feat_cols
-            )
+        metadata = self.controller.get_metadata(obj_id)
+        features = self.controller.get_features(obj_id)
+        self._metadata_html.object = self._format_kv_html(metadata, "metadata")
+        feat_cols = self._choose_feature_columns(features, self._right_panel_width)
+        self._features_html.object = self._format_kv_html(
+            features, "features", columns=feat_cols
+        )
 
     def _build_right_panel(self):
         """Build the right-side column with info panels."""
@@ -824,23 +774,20 @@ class AstronomalyApp(param.Parameterized):
         """
         with self._cache_lock:
             if index in self._image_cache:
-                with self._time("cache_hit"):
-                    self._image_cache.move_to_end(index)
-                    return self._image_cache[index]
-        with self._time("cache_miss_fetch"):
-            obj_id = self._get_object_id(index)
-            data = self.controller.get_display_data(obj_id)
-            with self._cache_lock:
-                self._image_cache[index] = data
                 self._image_cache.move_to_end(index)
-                self._cache_bytes += sys.getsizeof(data)
-                while (
-                    self._cache_bytes > self._cache_max_bytes
-                    and len(self._image_cache) > 1
-                ):
-                    _, evicted = self._image_cache.popitem(last=False)
-                    self._cache_bytes -= sys.getsizeof(evicted)
                 return self._image_cache[index]
+        obj_id = self._get_object_id(index)
+        data = self.controller.get_display_data(obj_id)
+        with self._cache_lock:
+            self._image_cache[index] = data
+            self._image_cache.move_to_end(index)
+            self._cache_bytes += sys.getsizeof(data)
+            while (
+                self._cache_bytes > self._cache_max_bytes and len(self._image_cache) > 1
+            ):
+                _, evicted = self._image_cache.popitem(last=False)
+                self._cache_bytes -= sys.getsizeof(evicted)
+            return self._image_cache[index]
 
     def _get_cell_data(self, index: int, thumb_size: int):
         """Return cell-display data for the given index.
@@ -857,32 +804,28 @@ class AstronomalyApp(param.Parameterized):
         cache_key = (index, thumb_size)
         with self._cache_lock:
             if cache_key in self._thumb_cache:
-                with self._time("thumb_hit"):
-                    self._thumb_cache.move_to_end(cache_key)
-                    return self._thumb_cache[cache_key]
-        with self._time("thumb_build"):
-            full_data = self._get_display_data(index)
-            raw = (
-                full_data.getvalue()
-                if hasattr(full_data, "getvalue")
-                else bytes(full_data)
-            )
-            img = Image.open(io.BytesIO(raw))
-            img.thumbnail((thumb_size, thumb_size), Image.LANCZOS)
-            buf = io.BytesIO()
-            img.save(buf, format="PNG", optimize=True)
-            thumb_bytes = buf.getvalue()
-            with self._cache_lock:
-                self._thumb_cache[cache_key] = thumb_bytes
                 self._thumb_cache.move_to_end(cache_key)
-                self._thumb_cache_bytes += sys.getsizeof(thumb_bytes)
-                while (
-                    self._thumb_cache_bytes > self._thumb_cache_max_bytes
-                    and len(self._thumb_cache) > 1
-                ):
-                    _, evicted = self._thumb_cache.popitem(last=False)
-                    self._thumb_cache_bytes -= sys.getsizeof(evicted)
-                return thumb_bytes
+                return self._thumb_cache[cache_key]
+        full_data = self._get_display_data(index)
+        raw = (
+            full_data.getvalue() if hasattr(full_data, "getvalue") else bytes(full_data)
+        )
+        img = Image.open(io.BytesIO(raw))
+        img.thumbnail((thumb_size, thumb_size), Image.LANCZOS)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", optimize=True)
+        thumb_bytes = buf.getvalue()
+        with self._cache_lock:
+            self._thumb_cache[cache_key] = thumb_bytes
+            self._thumb_cache.move_to_end(cache_key)
+            self._thumb_cache_bytes += sys.getsizeof(thumb_bytes)
+            while (
+                self._thumb_cache_bytes > self._thumb_cache_max_bytes
+                and len(self._thumb_cache) > 1
+            ):
+                _, evicted = self._thumb_cache.popitem(last=False)
+                self._thumb_cache_bytes -= sys.getsizeof(evicted)
+            return thumb_bytes
 
     def _get_display_pane(self, index, width=None, height=None):
         """Return the display pane for object"""
@@ -1218,26 +1161,17 @@ class AstronomalyApp(param.Parameterized):
 
     # Reactive update
     def _update_view(self):
-        """Rebuild the current view and push it to the display container"""
-        if self._debug_timing:
-            self._timing_buf = []
-        with self._time("update_view"):
-            if self.view_mode == MODE_SINGLE:
-                self._grid_page = None
-                with self._time("build_single"):
-                    self._display.objects = [self._build_single_view()]
+        """Rebuild the current view and push it to the display container."""
+        if self.view_mode == MODE_SINGLE:
+            self._grid_page = None
+            self._display.objects = [self._build_single_view()]
+        else:
+            if self._grid_page != self._current_page():
+                self._display.objects = [self._build_grid_view()]
             else:
-                if self._grid_page != self._current_page():
-                    with self._time("build_grid"):
-                        self._display.objects = [self._build_grid_view()]
-                else:
-                    with self._time("grid_nav"):
-                        self._grid_nav()
-            with self._time("right_panel"):
-                self._update_right_panel()
-            with self._time("schedule_prefetch"):
-                pn.state.execute(self._prefetch)
-        self._flush_timings(f"nav→{self.current_index}")
+                self._grid_nav()
+        self._update_right_panel()
+        pn.state.execute(self._prefetch)
 
     # Public interface
     def view(self):
