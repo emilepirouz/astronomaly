@@ -1150,6 +1150,11 @@ class AstronomalyApp(param.Parameterized):
     PREFETCH_SINGLE_RADIUS = 2
     PREFETCH_INFLIGHT_CAP = 100
 
+    def _grid_thumb_size(self) -> int:
+        """Return the per-cell pixel size used in the grid view."""
+        total_gap = GRID_GAP * (GRID_SIZE - 1)
+        return (self.image_size - total_gap) // GRID_SIZE
+
     def _prefetch(self):
         """Submit a small set of nearby fetches to background threads.
 
@@ -1157,8 +1162,10 @@ class AstronomalyApp(param.Parameterized):
         submitted futures. Items land in the LRU cache when each worker is
         done; the next click that needs them sees a cache hit.
 
-        Single mode prefetches a few neighbours of the current index. Grid
-        mode prefetches the previous and next full grid pages.
+        Single mode prefetches a few neighbours of the current index AND
+        the current grid page (so a toggle to grid hits a fully warm
+        thumbnail cache). Grid mode prefetches the previous and next full
+        grid pages.
         """
         if self.view_mode == MODE_SINGLE:
             targets = [
@@ -1168,6 +1175,9 @@ class AstronomalyApp(param.Parameterized):
                 )
                 if d != 0
             ]
+            page_start = self._page_start()
+            page_end = min(page_start + GRID_PAGE_SIZE, self.max_id)
+            targets.extend(range(page_start, page_end))
         else:
             last_page = (self.max_id - 1) // GRID_PAGE_SIZE
             page = self._current_page()
@@ -1181,30 +1191,36 @@ class AstronomalyApp(param.Parameterized):
             if len(self._prefetch_inflight) >= self.PREFETCH_INFLIGHT_CAP:
                 return
             for idx in targets:
-                if idx in self._image_cache or idx in self._prefetch_inflight:
+                if idx in self._prefetch_inflight:
                     continue
                 self._prefetch_inflight.add(idx)
                 self._prefetch_executor.submit(self._prefetch_one, idx)
 
     def _prefetch_one(self, idx: int) -> None:
-        """Worker run on a prefetch thread. Idempotent and exception-safe."""
+        """Worker run on a prefetch thread. Idempotent and exception-safe.
+
+        Ensures the full image is cached (cheap if already there) and then
+        builds the grid-cell thumbnail so a future toggle-to-grid renders
+        without per-cell PIL work on the foreground thread.
+        """
         try:
             with self._cache_lock:
-                if idx in self._image_cache:
-                    return
-            obj_id = self._get_object_id(idx)
-            data = self.controller.get_display_data(obj_id)
-            with self._cache_lock:
-                if idx in self._image_cache:
-                    return
-                self._image_cache[idx] = data
-                self._cache_bytes += sys.getsizeof(data)
-                while (
-                    self._cache_bytes > self._cache_max_bytes
-                    and len(self._image_cache) > 1
-                ):
-                    _, evicted = self._image_cache.popitem(last=False)
-                    self._cache_bytes -= sys.getsizeof(evicted)
+                full_present = idx in self._image_cache
+            if not full_present:
+                obj_id = self._get_object_id(idx)
+                data = self.controller.get_display_data(obj_id)
+                with self._cache_lock:
+                    if idx not in self._image_cache:
+                        self._image_cache[idx] = data
+                        self._cache_bytes += sys.getsizeof(data)
+                        while (
+                            self._cache_bytes > self._cache_max_bytes
+                            and len(self._image_cache) > 1
+                        ):
+                            _, evicted = self._image_cache.popitem(last=False)
+                            self._cache_bytes -= sys.getsizeof(evicted)
+            if self.data_type == "image":
+                self._get_thumbnail_data(idx, self._grid_thumb_size())
         finally:
             with self._cache_lock:
                 self._prefetch_inflight.discard(idx)
