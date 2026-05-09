@@ -1,5 +1,4 @@
 from astronomaly.base.base_dataset import Dataset
-from astronomaly.base.base_pipeline import read_parquet
 import numpy as np
 import pandas as pd
 
@@ -52,9 +51,9 @@ class RawFeatures(Dataset):
 
             elif ext == "parquet":
                 if "labels" in f:
-                    labels = read_parquet(f)
+                    labels = pd.read_parquet(f)
                 else:
-                    feats = read_parquet(f)
+                    feats = pd.read_parquet(f)
 
             if len(feats) != 0:
                 if len(self.features) == 0:
