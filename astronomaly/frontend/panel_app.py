@@ -1247,13 +1247,23 @@ class AstronomalyApp(param.Parameterized):
             fontscale=0.9,
         )
 
-    def visualization(self):
+    def visualization(self, start: int = 0, end: int | None = None):
         """Build and return the visualisation panel for a separate notebook cell.
 
         Returns a Panel layout with a scatter plot (left) and a clicked-object
         display area (right). Clicking a point in the scatter shows that
         object's data, ID, and score.  Uses Selection1D stream + DynamicMap
         for reliable click handling in JupyterLab.
+
+        Parameters
+        ----------
+        start : int
+            Positional index of the first row to render (0-based).
+        end : int or None
+            Positional index after the last row to render. ``None`` means
+            all rows from ``start`` to the end. The slice is positional in
+            the visualisation DataFrame, which is in the order produced by
+            UMAP_Plot.
         """
         import holoviews as hv
         from holoviews import streams
@@ -1267,6 +1277,7 @@ class AstronomalyApp(param.Parameterized):
             return pn.pane.HTML(
                 "<p>No visualisation data available. " "Run the pipeline first.</p>"
             )
+        df = df.iloc[start:end]
 
         vis_w = self.image_size
         vis_h = vis_w  # square
@@ -1353,7 +1364,7 @@ class AstronomalyApp(param.Parameterized):
 
         def on_color_change(event):
             nonlocal df
-            df = self._get_vis_dataframe(event.new)
+            df = self._get_vis_dataframe(event.new).iloc[start:end]
             new_points = self._build_vis_points(df)
             new_styled = new_points.opts(**self._vis_plot_opts(vis_w, vis_h))
             sel_stream.source = new_styled
