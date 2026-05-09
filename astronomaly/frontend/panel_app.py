@@ -174,10 +174,10 @@ def _make_raw_features_figure(display_data: dict, width: int, height: int) -> fi
 
 
 # Plot Container
-def make_display_pane(display_data, data_type, width=500, height=500):
-    """
-    Returns the appropriate Panel pane
-    """
+def make_display_pane(
+    display_data, data_type: str, width: int = 500, height: int = 500
+):
+    """Return the Panel pane appropriate for the given ``data_type``."""
     if data_type == "image":
         return pn.pane.PNG(display_data, width=width, height=height, margin=0)
 
@@ -195,9 +195,35 @@ def make_display_pane(display_data, data_type, width=500, height=500):
 
 # Astronomaly app
 class AstronomalyApp(param.Parameterized):
-    """
-    Main panel application for Astronomaly
-    Rendered in Jupyter notebook via .view()
+    """Panel-based interactive frontend for an Astronomaly pipeline.
+
+    Renders three notebook cells:
+
+    - ``view()`` — scoring interface with image/light-curve/raw-features
+      display, navigation, label buttons, sort, retrain, grid mode.
+    - ``visualization(start, end)`` — UMAP scatter with click-to-detail;
+      ``start``/``end`` slice the embedding positionally.
+    - ``log_panel()`` — timestamped activity log.
+
+    Parameters
+    ----------
+    controller : astronomaly.frontend.interface.Controller
+        Bridge between the pipeline output and the frontend.
+    image_size : int
+        Pixel size for the main display image and the grid as a whole.
+    app_width : int
+        Width of the rendered Panel layout.
+    cache_mb : int
+        LRU cache budget for full-resolution display data.
+    thumb_cache_mb : int
+        LRU cache budget for grid thumbnails.
+
+    Caches and prefetch
+    -------------------
+    ``_image_cache`` holds full-resolution display data; ``_thumb_cache``
+    holds resized PNG bytes keyed by ``(index, thumb_size)``. A background
+    ``ThreadPoolExecutor`` populates both caches via ``_prefetch()`` after
+    every navigation; foreground click handlers never wait on it.
     """
 
     # Reactive states triggered on changes
@@ -442,8 +468,8 @@ class AstronomalyApp(param.Parameterized):
         return self._log_html
 
     # Label helpers
-    def _make_label_cb(self, label_value):
-        """Return a click callback that applies the given label to the current object."""
+    def _make_label_cb(self, label_value: int):
+        """Return a click callback that applies ``label_value`` to the current object."""
 
         def cb(_event):
             obj_id = self._get_object_id(self.current_index)
@@ -761,8 +787,8 @@ class AstronomalyApp(param.Parameterized):
         return self._current_page() * GRID_PAGE_SIZE
 
     # Display helpers
-    def _get_object_id(self, index):
-        """Return the object ID string"""
+    def _get_object_id(self, index: int) -> str:
+        """Return the object ID string for the given positional index."""
         return str(self.controller.get_original_id_from_index(index))
 
     def _get_display_data(self, index: int):
