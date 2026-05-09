@@ -13,7 +13,7 @@ class RawFeatures(Dataset):
         ----------
         filename : str
             If a single file (of any time) is to be read from, the path can be
-            given using this kwarg. 
+            given using this kwarg.
         directory : str
             A directory can be given instead of an explicit list of files. The
             child class will load all appropriate files in this directory.
@@ -22,36 +22,35 @@ class RawFeatures(Dataset):
             explicitly given.
         output_dir : str
             The directory to save the log file and all outputs to. Defaults to
-            './' 
+            './'
         """
         super().__init__(**kwargs)
 
         self.features = []
         self.labels = []
 
-        print('Loading features...')
+        print("Loading features...")
         for f in self.files:
-            ext = f.split('.')[-1]
+            ext = f.split(".")[-1]
             feats = []
             labels = []
 
-            if ext == 'npy':
-                if 'labels' in f:
+            if ext == "npy":
+                if "labels" in f:
                     labels = np.load(f)
-                    labels = pd.DataFrame(data=labels, 
-                                          columns=['label'], dtype='int')
+                    labels = pd.DataFrame(data=labels, columns=["label"], dtype="int")
                 else:
                     feats = np.load(f)
                     feats = pd.DataFrame(data=feats)
 
-            elif ext == 'csv':
-                if 'labels' in f:
+            elif ext == "csv":
+                if "labels" in f:
                     labels = pd.read_csv(f)
                 else:
                     feats = pd.read_csv(f)
 
-            elif ext == 'parquet':
-                if 'labels' in f:
+            elif ext == "parquet":
+                if "labels" in f:
                     labels = pd.read_parquet(f)
                 else:
                     feats = pd.read_parquet(f)
@@ -69,18 +68,18 @@ class RawFeatures(Dataset):
                     self.labels = pd.concat((self.labels, labels))
 
         # Force string index because it's safer
-        self.features.index = self.features.index.astype('str')
-        self.labels.index = self.labels.index.astype('str')
+        self.features.index = self.features.index.astype("str")
+        if len(self.labels) > 0:
+            self.labels.index = self.labels.index.astype("str")
 
-        print('Done!')
+        print("Done!")
 
-        self.data_type = 'raw_features'
+        self.data_type = "raw_features"
 
         if len(labels) != 0:
             self.metadata = self.labels
         else:
-            self.metadata = pd.DataFrame(data=[], 
-                                         index=list(self.features.index))
+            self.metadata = pd.DataFrame(data=[], index=list(self.features.index))
 
     def get_sample(self, idx):
         """
@@ -95,6 +94,6 @@ class RawFeatures(Dataset):
         cols = list(self.features.columns)
         feats = self.features.loc[idx].values
 
-        out_dict = {'categories': cols}
-        out_dict['data'] = [[i, feats[i]] for i in range(len(feats))]
+        out_dict = {"categories": cols}
+        out_dict["data"] = [[i, feats[i]] for i in range(len(feats))]
         return out_dict
