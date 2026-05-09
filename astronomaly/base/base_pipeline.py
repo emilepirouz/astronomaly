@@ -6,6 +6,25 @@ from pandas.util import hash_pandas_object
 import time
 
 
+def read_parquet(filename):
+    """Read a parquet file as a DataFrame.
+
+    For files larger than 1 GB, reads in batches via pyarrow to bound peak
+    memory; otherwise delegates to ``pd.read_parquet``. The chunked path
+    avoids the simultaneous Arrow Table + DataFrame allocation that
+    ``pd.read_parquet`` performs internally, which roughly doubles peak
+    memory for large files.
+    """
+    if path.getsize(filename) > 1024**3:
+        import pyarrow.parquet as pq
+
+        chunks = []
+        for batch in pq.ParquetFile(filename).iter_batches(batch_size=50_000):
+            chunks.append(batch.to_pandas())
+        return pd.concat(chunks, copy=False) if chunks else pd.DataFrame()
+    return pd.read_parquet(filename)
+
+
 class PipelineStage(object):
     def __init__(self, *args, **kwargs):
         """
@@ -153,7 +172,7 @@ class PipelineStage(object):
         if file_format == "parquet":
             if ".parquet" not in filename:
                 filename += ".parquet"
-            output = pd.read_parquet(filename)
+            output = read_parquet(filename)
         elif file_format == "csv":
             if ".csv" not in filename:
                 filename += ".csv"
