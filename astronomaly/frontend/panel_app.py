@@ -479,6 +479,7 @@ class AstronomalyApp(param.Parameterized):
             self._log(
                 f"label {label_value} → {obj_id} ({count}/{self.max_id} labelled)"
             )
+            self.current_index = (self.current_index + 1) % self.max_id
 
         return cb
 
@@ -736,18 +737,14 @@ class AstronomalyApp(param.Parameterized):
 
     # Navigation callbacks
     def _on_prev(self, event):
-        """Move to previous object, wrapping to end"""
-        if self.current_index > 0:
-            self.current_index -= 1
-        else:
-            self.current_index = self.max_id - 1
+        """Step backward — by one object in single mode, by one page in grid mode."""
+        step = GRID_PAGE_SIZE if self.view_mode == MODE_GRID else 1
+        self.current_index = (self.current_index - step) % self.max_id
 
     def _on_next(self, event):
-        """Move to next object, wrapping to start"""
-        if self.current_index < self.max_id - 1:
-            self.current_index += 1
-        else:
-            self.current_index = 0
+        """Step forward — by one object in single mode, by one page in grid mode."""
+        step = GRID_PAGE_SIZE if self.view_mode == MODE_GRID else 1
+        self.current_index = (self.current_index + step) % self.max_id
 
     def _on_search(self, event):
         """Jump to index (1-based) if numeric, or search by object ID"""
