@@ -1185,6 +1185,8 @@ class AstronomalyApp(param.Parameterized):
     # Reactive update
     def _update_view(self):
         """Rebuild the current view and push it to the display container."""
+        self._btn_prev.name = "<<" if self.view_mode == MODE_GRID else "<"
+        self._btn_next.name = ">>" if self.view_mode == MODE_GRID else ">"
         if self.view_mode == MODE_SINGLE:
             self._grid_page = None
             self._display.objects = [self._build_single_view()]
