@@ -1198,9 +1198,7 @@ class AstronomalyApp(param.Parameterized):
         )
         self._update_label_highlight()
         self._right_panel = self._build_right_panel()
-        self.param.watch(
-            lambda e: self._update_view(), ["current_index", "view_mode"]
-        )
+        self.param.watch(lambda e: self._update_view(), ["current_index", "view_mode"])
         self._prefetch()
         return pn.Row(
             pn.Row(
