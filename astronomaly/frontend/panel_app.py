@@ -951,6 +951,8 @@ class AstronomalyApp(param.Parameterized):
         Stores row/cell references for partial updates. Each cell contains
         its own invisible click button overlaid on the thumbnail.
         """
+        t0 = time.time()
+        hits0, misses0 = self._hits, self._misses
         thumb = self._grid_thumb_size()
         start = self._page_start()
         self._grid_page = self._current_page()
@@ -1030,12 +1032,19 @@ class AstronomalyApp(param.Parameterized):
             styles=self.BOX_STYLE,
         )
         self._update_label_highlight()
-        return pn.Row(
+        result = pn.Row(
             left_col,
             label_box,
             margin=0,
             styles={"gap": f"{self.BOX_GAP}px"},
         )
+        dh = self._hits - hits0
+        dm = self._misses - misses0
+        self._log(
+            f"grid build: {(time.time() - t0) * 1000:.0f} ms "
+            f"(hits {dh}, misses {dm})"
+        )
+        return result
 
     def _grid_nav(self):
         """Partial update: replace the two changed cells in their rows.
