@@ -261,6 +261,9 @@ class AstronomalyApp(param.Parameterized):
         self._prefetch_executor = ThreadPoolExecutor(
             max_workers=4, thread_name_prefix="tg7-prefetch"
         )
+        # Foreground cache hit/miss counters
+        self._hits = 0
+        self._misses = 0
         # Grid state
         self._grid_page = None
         self._grid_rows = []
@@ -837,6 +840,11 @@ class AstronomalyApp(param.Parameterized):
             return thumb_bytes
 
     def _get_display_pane(self, index: int):
+        with self._cache_lock:
+            if index in self._image_cache:
+                self._hits += 1
+            else:
+                self._misses += 1
         data = self._get_display_data(index)
         return make_display_pane(
             data, self.data_type, width=self.image_size, height=self.image_size
@@ -844,6 +852,12 @@ class AstronomalyApp(param.Parameterized):
 
     def _make_cell(self, obj_pos: int, thumb: int, is_selected: bool):
         """Build a single grid cell with an invisible button overlaid."""
+        if self.data_type == "image":
+            with self._cache_lock:
+                if (obj_pos, thumb) in self._thumb_cache:
+                    self._hits += 1
+                else:
+                    self._misses += 1
         data = self._get_cell_data(obj_pos, thumb)
         img = make_display_pane(data, self.data_type, width=thumb, height=thumb)
         if is_selected:
@@ -1160,6 +1174,25 @@ class AstronomalyApp(param.Parameterized):
                 self._grid_nav()
         self._update_right_panel()
         pn.state.execute(self._prefetch)
+
+    def cache_stats(self) -> str:
+        """Return foreground cache hit/miss stats since app construction."""
+        total = self._hits + self._misses
+        if total == 0:
+            return "no foreground fetches yet"
+        rate = self._hits / total
+        return (
+            f"hits {self._hits} / misses {self._misses} "
+            f"({rate:.1%} hit rate) | "
+            f"image_cache {len(self._image_cache)} entries, "
+            f"thumb_cache {len(self._thumb_cache)} entries, "
+            f"inflight {len(self._prefetch_inflight)}"
+        )
+
+    def reset_cache_stats(self) -> None:
+        """Reset hit/miss counters so a new session can be measured cleanly."""
+        self._hits = 0
+        self._misses = 0
 
     # Public interface
     def view(self):
