@@ -269,7 +269,6 @@ class AstronomalyApp(param.Parameterized):
         self._grid_rows = []
         self._grid_cells = {}
         self._selected_local = None
-        self._grid_info_id = None
         # Log state
         self._log_entries: list[str] = []
         self._log_html = pn.pane.HTML(
@@ -531,6 +530,14 @@ class AstronomalyApp(param.Parameterized):
             self.controller.randomise_ml_scores(self._unlabelled_first)
         else:
             self.controller.sort_ml_scores(col, self._unlabelled_first)
+        # Refresh sort options in case new columns appeared (e.g. after retrain)
+        new_options = self._get_sort_options()
+        if list(new_options.values()) != list(self._sort_select.options.values()):
+            self._sort_select.options = new_options
+        # Sync the dropdown value without re-triggering _on_sort_change
+        if self._sort_select.value != col:
+            with param.parameterized.discard_events(self._sort_select):
+                self._sort_select.value = col
         self._reset_to_start()
 
     def _on_sort_change(self, event):
@@ -689,7 +696,11 @@ class AstronomalyApp(param.Parameterized):
         )
 
     def _build_controls_row(self):
-        """Build the sort/retrain/delete controls row."""
+        """Build the persistent sort/retrain/delete controls row.
+
+        Called once from view(); the resulting Row and its widgets are
+        stored on self and never reparented.
+        """
 
         def _fixed_btn(name, width):
             ss = [
@@ -706,7 +717,7 @@ class AstronomalyApp(param.Parameterized):
         sort_options = self._get_sort_options()
         available_values = list(sort_options.values())
         sort_value = self._sort_col if self._sort_col in available_values else "score"
-        sort_select = pn.widgets.Select(
+        self._sort_select = pn.widgets.Select(
             name="",
             options=sort_options,
             value=sort_value,
@@ -715,13 +726,13 @@ class AstronomalyApp(param.Parameterized):
             margin=0,
             stylesheets=[self.INPUT_STYLE[0] + " label { display: none !important; }"],
         )
-        sort_select.param.watch(self._on_sort_change, "value")
+        self._sort_select.param.watch(self._on_sort_change, "value")
         btn_retrain = _fixed_btn("retrain", 100)
         btn_delete = _fixed_btn("delete labels", 140)
         btn_retrain.on_click(self._on_retrain)
         btn_delete.on_click(self._on_delete_labels)
         return pn.Row(
-            sort_select,
+            self._sort_select,
             btn_retrain,
             btn_delete,
             margin=0,
@@ -894,59 +905,14 @@ class AstronomalyApp(param.Parameterized):
         )
         return cell
 
-    # View builders
-    def _build_single_view(self):
-        """Build the single object view — boxed layout."""
-        image_pane = self._get_display_pane(self.current_index)
-        info_id = pn.pane.HTML(
-            f"{self._get_object_id(self.current_index)}"
-            f" | {self.current_index + 1} / {self.max_id}",
-            margin=(4, 0, 0, 0),
-            styles=self.INFO_STYLE,
-        )
-        image_box = pn.Column(
-            image_pane,
-            info_id,
-            margin=0,
-            styles=self.BOX_STYLE,
-        )
-        nav_row = pn.Row(
-            self._btn_prev,
-            self._search_input,
-            self._btn_next,
-            self._btn_toggle,
-            margin=0,
-            styles={"gap": "4px"},
-        )
-        controls_row = self._build_controls_row()
-        controls_box = pn.Column(
-            nav_row,
-            controls_row,
-            self._btn_unlabelled,
-            margin=0,
-            styles={**self.BOX_STYLE, "gap": "4px"},
-        )
-        left_col = pn.Column(
-            image_box,
-            controls_box,
-            margin=0,
-            styles={"gap": f"{self.BOX_GAP}px"},
-        )
-        label_box = pn.Column(
-            self._label_col,
-            margin=0,
-            styles=self.BOX_STYLE,
-        )
-        self._update_label_highlight()
-        return pn.Row(
-            left_col,
-            label_box,
-            margin=0,
-            styles={"gap": f"{self.BOX_GAP}px"},
-        )
+    # View builders — return only the inner content; surrounding structure
+    # is built once in view() and never reparented.
+    def _build_single_content(self):
+        """Return the image pane for single mode."""
+        return self._get_display_pane(self.current_index)
 
-    def _build_grid_view(self):
-        """Full grid build.
+    def _build_grid_content(self):
+        """Return the grid Column.
 
         Stores row/cell references for partial updates. Each cell contains
         its own invisible click button overlaid on the thumbnail.
@@ -992,59 +958,13 @@ class AstronomalyApp(param.Parameterized):
             styles={"gap": f"{GRID_GAP}px"},
         )
 
-        self._grid_info_id = pn.pane.HTML(
-            f"{self._get_object_id(self.current_index)}"
-            f" | {self.current_index + 1} / {self.max_id}",
-            margin=(4, 0, 0, 0),
-            styles=self.INFO_STYLE,
-        )
-        grid_box = pn.Column(
-            grid,
-            self._grid_info_id,
-            margin=0,
-            styles=self.BOX_STYLE,
-        )
-        nav_row = pn.Row(
-            self._btn_prev,
-            self._search_input,
-            self._btn_next,
-            self._btn_toggle,
-            margin=0,
-            styles={"gap": "4px"},
-        )
-        controls_row = self._build_controls_row()
-        controls_box = pn.Column(
-            nav_row,
-            controls_row,
-            self._btn_unlabelled,
-            margin=0,
-            styles={**self.BOX_STYLE, "gap": "4px"},
-        )
-        left_col = pn.Column(
-            grid_box,
-            controls_box,
-            margin=0,
-            styles={"gap": f"{self.BOX_GAP}px"},
-        )
-        label_box = pn.Column(
-            self._label_col,
-            margin=0,
-            styles=self.BOX_STYLE,
-        )
-        self._update_label_highlight()
-        result = pn.Row(
-            left_col,
-            label_box,
-            margin=0,
-            styles={"gap": f"{self.BOX_GAP}px"},
-        )
         dh = self._hits - hits0
         dm = self._misses - misses0
         self._log(
             f"grid build: {(time.time() - t0) * 1000:.0f} ms "
             f"(hits {dh}, misses {dm})"
         )
-        return result
+        return grid
 
     def _grid_nav(self):
         """Partial update: replace the two changed cells in their rows.
@@ -1052,7 +972,7 @@ class AstronomalyApp(param.Parameterized):
         Falls back to a full rebuild on a page turn.
         """
         if self._grid_page != self._current_page():
-            self._display.objects = [self._build_grid_view()]
+            self._content.objects = [self._build_grid_content()]
             return
 
         thumb = self._grid_thumb_size()
@@ -1081,13 +1001,6 @@ class AstronomalyApp(param.Parameterized):
         self._grid_cells[new_local] = (new_cell, new_obj_pos)
 
         self._selected_local = new_local
-
-        self._grid_info_id.object = (
-            f"{self._get_object_id(self.current_index)}"
-            f" | {self.current_index + 1} / {self.max_id}"
-        )
-
-        self._update_label_highlight()
 
     # Prefetching
     PREFETCH_SINGLE_RADIUS = 2
@@ -1168,9 +1081,16 @@ class AstronomalyApp(param.Parameterized):
             with self._cache_lock:
                 self._prefetch_inflight.discard(idx)
 
+    def _update_info_id(self):
+        """Refresh the per-object id label below the image/grid box."""
+        self._info_id.object = (
+            f"{self._get_object_id(self.current_index)}"
+            f" | {self.current_index + 1} / {self.max_id}"
+        )
+
     # Reactive update
     def _update_view(self):
-        """Rebuild the current view and push it to the display container."""
+        """Swap inner content between single and grid; refresh side state."""
         import traceback
 
         t0 = time.time()
@@ -1179,12 +1099,14 @@ class AstronomalyApp(param.Parameterized):
         try:
             if self.view_mode == MODE_SINGLE:
                 self._grid_page = None
-                self._display.objects = [self._build_single_view()]
+                self._content.objects = [self._build_single_content()]
             else:
                 if self._grid_page != self._current_page():
-                    self._display.objects = [self._build_grid_view()]
+                    self._content.objects = [self._build_grid_content()]
                 else:
                     self._grid_nav()
+            self._update_info_id()
+            self._update_label_highlight()
             self._update_right_panel()
         except Exception as exc:
             elapsed_ms = (time.time() - t0) * 1000
@@ -1227,15 +1149,66 @@ class AstronomalyApp(param.Parameterized):
     def view(self):
         """Build and return the full Panel application layout.
 
-        Triggers an initial prefetch so the thumbnail cache for the current
-        grid page is warm before the first toggle.
+        The surrounding structure (nav row, controls, label column,
+        image/grid box wrapper) is built once and never reparented.
+        Only the inner image-or-grid content swaps via `_content.objects`.
+
+        Triggers an initial prefetch so the thumbnail cache for the
+        current grid page is warm before the first toggle.
         """
-        self._display = pn.Column(self._build_single_view())
+        self._content = pn.Column(self._build_single_content())
+        self._info_id = pn.pane.HTML(
+            f"{self._get_object_id(self.current_index)}"
+            f" | {self.current_index + 1} / {self.max_id}",
+            margin=(4, 0, 0, 0),
+            styles=self.INFO_STYLE,
+        )
+        image_box = pn.Column(
+            self._content,
+            self._info_id,
+            margin=0,
+            styles=self.BOX_STYLE,
+        )
+        nav_row = pn.Row(
+            self._btn_prev,
+            self._search_input,
+            self._btn_next,
+            self._btn_toggle,
+            margin=0,
+            styles={"gap": "4px"},
+        )
+        self._controls_row = self._build_controls_row()
+        controls_box = pn.Column(
+            nav_row,
+            self._controls_row,
+            self._btn_unlabelled,
+            margin=0,
+            styles={**self.BOX_STYLE, "gap": "4px"},
+        )
+        left_col = pn.Column(
+            image_box,
+            controls_box,
+            margin=0,
+            styles={"gap": f"{self.BOX_GAP}px"},
+        )
+        label_box = pn.Column(
+            self._label_col,
+            margin=0,
+            styles=self.BOX_STYLE,
+        )
+        self._update_label_highlight()
         self._right_panel = self._build_right_panel()
-        self.param.watch(lambda e: self._update_view(), ["current_index", "view_mode"])
+        self.param.watch(
+            lambda e: self._update_view(), ["current_index", "view_mode"]
+        )
         self._prefetch()
         return pn.Row(
-            self._display,
+            pn.Row(
+                left_col,
+                label_box,
+                margin=0,
+                styles={"gap": f"{self.BOX_GAP}px"},
+            ),
             self._right_panel,
             align="start",
             width=self.app_width,
