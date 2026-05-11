@@ -259,7 +259,7 @@ class AstronomalyApp(param.Parameterized):
         self._cache_lock = threading.RLock()
         self._prefetch_inflight: set[int] = set()
         self._prefetch_executor = ThreadPoolExecutor(
-            max_workers=4, thread_name_prefix="tg7-prefetch"
+            max_workers=12, thread_name_prefix="tg7-prefetch"
         )
         # Foreground cache hit/miss counters
         self._hits = 0
