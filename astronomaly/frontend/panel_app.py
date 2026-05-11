@@ -1171,17 +1171,37 @@ class AstronomalyApp(param.Parameterized):
     # Reactive update
     def _update_view(self):
         """Rebuild the current view and push it to the display container."""
+        import traceback
+
+        t0 = time.time()
         self._btn_prev.name = "<<" if self.view_mode == MODE_GRID else "<"
         self._btn_next.name = ">>" if self.view_mode == MODE_GRID else ">"
-        if self.view_mode == MODE_SINGLE:
-            self._grid_page = None
-            self._display.objects = [self._build_single_view()]
-        else:
-            if self._grid_page != self._current_page():
-                self._display.objects = [self._build_grid_view()]
+        try:
+            if self.view_mode == MODE_SINGLE:
+                self._grid_page = None
+                self._display.objects = [self._build_single_view()]
             else:
-                self._grid_nav()
-        self._update_right_panel()
+                if self._grid_page != self._current_page():
+                    self._display.objects = [self._build_grid_view()]
+                else:
+                    self._grid_nav()
+            self._update_right_panel()
+        except Exception as exc:
+            elapsed_ms = (time.time() - t0) * 1000
+            self._log(
+                f"_update_view error after {elapsed_ms:.0f} ms "
+                f"(view_mode={self.view_mode}, "
+                f"current_index={self.current_index}, "
+                f"_grid_page={self._grid_page}): "
+                f"{type(exc).__name__}: {exc}",
+                level="error",
+            )
+            tb_html = (
+                "<pre style='white-space:pre-wrap;font-size:11px;margin:4px 0;'>"
+                f"{traceback.format_exc()}"
+                "</pre>"
+            )
+            self._log(tb_html, level="error")
         pn.state.execute(self._prefetch)
 
     def cache_stats(self) -> str:
