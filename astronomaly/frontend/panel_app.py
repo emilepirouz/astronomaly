@@ -261,9 +261,6 @@ class AstronomalyApp(param.Parameterized):
         self._prefetch_executor = ThreadPoolExecutor(
             max_workers=12, thread_name_prefix="tg7-prefetch"
         )
-        # Foreground cache hit/miss counters
-        self._hits = 0
-        self._misses = 0
         # Grid state
         self._grid_page = None
         self._grid_rows = []
@@ -851,11 +848,6 @@ class AstronomalyApp(param.Parameterized):
             return thumb_bytes
 
     def _get_display_pane(self, index: int):
-        with self._cache_lock:
-            if index in self._image_cache:
-                self._hits += 1
-            else:
-                self._misses += 1
         data = self._get_display_data(index)
         return make_display_pane(
             data, self.data_type, width=self.image_size, height=self.image_size
@@ -863,12 +855,6 @@ class AstronomalyApp(param.Parameterized):
 
     def _make_cell(self, obj_pos: int, thumb: int, is_selected: bool):
         """Build a single grid cell with an invisible button overlaid."""
-        if self.data_type == "image":
-            with self._cache_lock:
-                if (obj_pos, thumb) in self._thumb_cache:
-                    self._hits += 1
-                else:
-                    self._misses += 1
         data = self._get_cell_data(obj_pos, thumb)
         img = make_display_pane(data, self.data_type, width=thumb, height=thumb)
         if is_selected:
@@ -917,8 +903,6 @@ class AstronomalyApp(param.Parameterized):
         Stores row/cell references for partial updates. Each cell contains
         its own invisible click button overlaid on the thumbnail.
         """
-        t0 = time.time()
-        hits0, misses0 = self._hits, self._misses
         thumb = self._grid_thumb_size()
         start = self._page_start()
         self._grid_page = self._current_page()
@@ -950,21 +934,13 @@ class AstronomalyApp(param.Parameterized):
             self._grid_rows.append(row_widget)
             rows.append(row_widget)
 
-        grid = pn.Column(
+        return pn.Column(
             *rows,
             margin=0,
             width=self.image_size,
             height=self.image_size,
             styles={"gap": f"{GRID_GAP}px"},
         )
-
-        dh = self._hits - hits0
-        dm = self._misses - misses0
-        self._log(
-            f"grid build: {(time.time() - t0) * 1000:.0f} ms "
-            f"(hits {dh}, misses {dm})"
-        )
-        return grid
 
     def _grid_nav(self):
         """Partial update: replace the two changed cells in their rows.
@@ -1091,59 +1067,20 @@ class AstronomalyApp(param.Parameterized):
     # Reactive update
     def _update_view(self):
         """Swap inner content between single and grid; refresh side state."""
-        import traceback
-
-        t0 = time.time()
         self._btn_prev.name = "<<" if self.view_mode == MODE_GRID else "<"
         self._btn_next.name = ">>" if self.view_mode == MODE_GRID else ">"
-        try:
-            if self.view_mode == MODE_SINGLE:
-                self._grid_page = None
-                self._content.objects = [self._build_single_content()]
+        if self.view_mode == MODE_SINGLE:
+            self._grid_page = None
+            self._content.objects = [self._build_single_content()]
+        else:
+            if self._grid_page != self._current_page():
+                self._content.objects = [self._build_grid_content()]
             else:
-                if self._grid_page != self._current_page():
-                    self._content.objects = [self._build_grid_content()]
-                else:
-                    self._grid_nav()
-            self._update_info_id()
-            self._update_label_highlight()
-            self._update_right_panel()
-        except Exception as exc:
-            elapsed_ms = (time.time() - t0) * 1000
-            self._log(
-                f"_update_view error after {elapsed_ms:.0f} ms "
-                f"(view_mode={self.view_mode}, "
-                f"current_index={self.current_index}, "
-                f"_grid_page={self._grid_page}): "
-                f"{type(exc).__name__}: {exc}",
-                level="error",
-            )
-            tb_html = (
-                "<pre style='white-space:pre-wrap;font-size:11px;margin:4px 0;'>"
-                f"{traceback.format_exc()}"
-                "</pre>"
-            )
-            self._log(tb_html, level="error")
+                self._grid_nav()
+        self._update_info_id()
+        self._update_label_highlight()
+        self._update_right_panel()
         pn.state.execute(self._prefetch)
-
-    def cache_stats(self) -> str:
-        """Return foreground cache hit/miss stats since app construction."""
-        total = self._hits + self._misses
-        if total == 0:
-            return "no foreground fetches yet"
-        rate = self._hits / total
-        return (
-            f"hits {self._hits} / misses {self._misses} "
-            f"({rate:.1%} hit rate) | "
-            f"image_cache {len(self._image_cache)} entries, "
-            f"thumb_cache {len(self._thumb_cache)} entries, "
-            f"inflight {len(self._prefetch_inflight)}"
-        )
-
-    def reset_cache_stats(self) -> None:
-        """Reset hit/miss counters so a new session can be measured cleanly."""
-        self._hits = 0
-        self._misses = 0
 
     # Public interface
     def view(self):
