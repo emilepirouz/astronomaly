@@ -17,7 +17,8 @@ from PIL import Image
 GRID_SIZE = 5
 GRID_PAGE_SIZE = GRID_SIZE * GRID_SIZE
 GRID_GAP = 5  # px between grid cells (inner only)
-DEFAULT_CACHE_MB = 500
+CACHE_MB = 500
+THUMB_CACHE_MB = 50
 MODE_SINGLE = "single"
 MODE_GRID = "grid"
 RANDOM_KEY = "__random__"
@@ -213,10 +214,6 @@ class AstronomalyApp(param.Parameterized):
         Pixel size for the main display image and the grid as a whole.
     app_width : int
         Width of the rendered Panel layout.
-    cache_mb : int
-        LRU cache budget for full-resolution display data.
-    thumb_cache_mb : int
-        LRU cache budget for grid thumbnails.
 
     Caches and prefetch
     -------------------
@@ -243,8 +240,6 @@ class AstronomalyApp(param.Parameterized):
         controller,
         image_size: int = 500,
         app_width: int = 1300,
-        cache_mb: int = DEFAULT_CACHE_MB,
-        thumb_cache_mb: int = 50,
         **params,
     ):
         super().__init__(**params)
@@ -257,10 +252,10 @@ class AstronomalyApp(param.Parameterized):
         self.param["current_index"].bounds = (0, self.max_id - 1)
         self._image_cache: OrderedDict = OrderedDict()
         self._cache_bytes = 0
-        self._cache_max_bytes = cache_mb * 1024 * 1024
+        self._cache_max_bytes = CACHE_MB * 1024 * 1024
         self._thumb_cache: OrderedDict = OrderedDict()
         self._thumb_cache_bytes = 0
-        self._thumb_cache_max_bytes = thumb_cache_mb * 1024 * 1024
+        self._thumb_cache_max_bytes = THUMB_CACHE_MB * 1024 * 1024
         self._cache_lock = threading.RLock()
         self._prefetch_inflight: set[int] = set()
         self._prefetch_executor = ThreadPoolExecutor(
