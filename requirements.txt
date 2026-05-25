@@ -24,3 +24,6 @@ holoviews>=1.15
 hvplot>=0.8
 datashader>=0.14
 jupyter_bokeh>=3.0
+
+byol_pytorch>=0.8
+kornia>=0.7
