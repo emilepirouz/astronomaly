@@ -51,8 +51,7 @@ def run_pipeline():
         output_dir=output_dir,
     )
 
-    # Pre-extracted features ship with the repo; feets is no longer
-    # compatible with current dependencies so we read from file.
+    # Load the pre-extracted features that ship with the repo.
     print("Reading features from file...")
     features = pd.read_parquet(
         os.path.join(data_dir, "CRTS", "Feets_Features_output.parquet")

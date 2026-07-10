@@ -214,13 +214,6 @@ class AstronomalyApp(param.Parameterized):
         Pixel size for the main display image and the grid as a whole.
     app_width : int
         Width of the rendered Panel layout.
-
-    Caches and prefetch
-    -------------------
-    _image_cache holds full-resolution display data; _thumb_cache
-    holds resized PNG bytes keyed by (index, thumb_size). A background
-    ThreadPoolExecutor populates both caches via _prefetch() after
-    every navigation; foreground click handlers never wait on it.
     """
 
     # Reactive states triggered on changes
@@ -318,7 +311,7 @@ class AstronomalyApp(param.Parameterized):
 
     # Widget construction
     def _build_widgets(self):
-        """Contruct all persistent Panel widgets"""
+        """Construct all persistent Panel widgets."""
 
         # Navigation buttons
         self._btn_prev = pn.widgets.Button(
@@ -569,7 +562,6 @@ class AstronomalyApp(param.Parameterized):
         if result.get("status") == "success":
             sort_col = result.get("column_to_sort_by", "score")
 
-            # Post-retrain stats
             new_col = (
                 sort_col
                 if sort_col in self.controller.anomaly_scores.columns
@@ -828,9 +820,7 @@ class AstronomalyApp(param.Parameterized):
                 self._thumb_cache.move_to_end(cache_key)
                 return self._thumb_cache[cache_key]
         full_data = self._get_display_data(index)
-        raw = (
-            full_data.getvalue() if hasattr(full_data, "getvalue") else bytes(full_data)
-        )
+        raw = full_data.getvalue()
         img = Image.open(io.BytesIO(raw))
         img.thumbnail((thumb_size, thumb_size), Image.LANCZOS)
         buf = io.BytesIO()
@@ -1232,7 +1222,7 @@ class AstronomalyApp(param.Parameterized):
         df = self._get_vis_dataframe(color_col)
         if df is None:
             return pn.pane.HTML(
-                "<p>No visualisation data available. " "Run the pipeline first.</p>"
+                "<p>No visualisation data available. Run the pipeline first.</p>"
             )
         df = df.iloc[start:end]
 

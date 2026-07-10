@@ -190,9 +190,7 @@ class Controller:
         """
         Resets the human-in-the-loop state. Drops the human_label column and
         every column derived from it (trained_score, predicted_user_score,
-        acquisition) so they disappear from the sort dropdown and metadata
-        panel. Also removes the persisted ml_scores.csv so labels do not
-        reappear on restart.
+        acquisition), and removes the persisted ml_scores.csv.
         """
         derived_cols = [
             "human_label",

@@ -613,7 +613,6 @@ class ImageDataset(Dataset):
         invalid_y = y_start < 0 or y_end > this_image.metadata['NAXIS2']
         
         if invalid_y or invalid_x:
-            print('invalid x or y')
             naxis3_present = 'NAXIS3' in this_image.metadata.keys()
             if naxis3_present and this_image.metadata['NAXIS3'] > 1:
                 shp = [self.window_size_y,

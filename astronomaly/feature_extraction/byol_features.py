@@ -164,7 +164,6 @@ class BYOL_Features(PipelineStage):
         self.train_model = train_model
         self.labels = []
 
-
         # Default augmentation parameters
         default_augmentation_params = {
             "aug_rotation_p": 1,
@@ -250,7 +249,6 @@ class BYOL_Features(PipelineStage):
             self.scheduler = LambdaLR(self.opt, lr_lambda=self.lr_schedule_fn)
 
         if restart and load_model == False:
-            # You can't restart if the model is loaded
             load_model = True
 
         if load_model:
@@ -276,7 +274,6 @@ class BYOL_Features(PipelineStage):
             self.start_epoch = 0
             self.train_loss = []
             self.val_loss = []
-
 
     # Warmup + cosine decay
     def lr_schedule_fn(self, current_epoch):

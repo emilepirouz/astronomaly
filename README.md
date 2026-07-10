@@ -48,21 +48,12 @@ Don't forget to activate the environment:<br>
 Install the code:<br>
 `pip install .`
 
-#### Option A: Jupyter notebook frontend (recommended)
+#### Option A: Jupyter notebook frontend
 
-The Panel-based frontend runs directly inside JupyterLab — no separate server needed.
+The Panel frontend runs directly inside JupyterLab — no separate server needed.
+See [README-jupyter.md](README-jupyter.md) for setup (ilifu and local) and usage.
 
-Install the additional dependencies:<br>
-`pip install panel holoviews hvplot datashader jupyter_bokeh`
-
-Launch JupyterLab:<br>
-`jupyter lab`
-
-Open `notebooks/astronomaly_notebook.ipynb` and run all cells.
-The notebook loads a pipeline script, displays an interactive anomaly scoring view, a visualisation scatter plot, and a log panel.
-To use a different pipeline, change the script path in the `Controller(...)` call.
-
-#### Option B: JavaScript frontend (legacy)
+#### Option B: JavaScript frontend
 
 `python astronomaly/frontend/run_server.py astronomaly/scripts/galaxy_zoo_example.py`
 
