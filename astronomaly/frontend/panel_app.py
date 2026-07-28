@@ -358,9 +358,9 @@ class AstronomalyApp(param.Parameterized):
         )
         self._btn_unlabelled.on_click(self._on_unlabelled_toggle)
 
-        # Label buttons (0–5)
+        # Label buttons (1–5)
         self._label_btns = []
-        for i in range(5):
+        for i in range(1, 6):
             btn = pn.widgets.Button(
                 name=str(i),
                 width=36,
@@ -479,7 +479,7 @@ class AstronomalyApp(param.Parameterized):
     def _update_label_highlight(self):
         """Highlight the button matching the current object's label, or clear all."""
         label = self._get_current_label()
-        for i, btn in enumerate(self._label_btns):
+        for i, btn in enumerate(self._label_btns, start=1):
             btn.button_type = "danger" if i == label else "default"
 
     # Sort helpers
