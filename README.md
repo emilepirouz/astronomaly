@@ -50,8 +50,17 @@ Install the code:<br>
 
 #### Option A: Jupyter notebook frontend
 
-The Panel frontend runs directly inside JupyterLab — no separate server needed.
-See [README-jupyter.md](README-jupyter.md) for setup (ilifu and local) and usage.
+Install JupyterLab if you don't have it:<br>
+`pip install jupyterlab`
+
+Start JupyterLab (or spawn a session on your cluster):<br>
+`jupyter lab`
+
+Open `notebooks/astronomaly_notebook.ipynb` and set `PIPELINE` to a pipeline script (e.g. `astronomaly/scripts/galaxy_zoo_example.py`), or a copy pointed at your desired dataset.
+Run all cells: the scoring interface, UMAP visualisation, and activity log render in turn.
+
+For large embeddings the visualisation can be sliced:<br>
+`app.visualization(start=0, end=100_000)`
 
 #### Option B: JavaScript frontend
 

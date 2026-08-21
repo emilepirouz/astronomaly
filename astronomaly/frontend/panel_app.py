@@ -649,16 +649,14 @@ class AstronomalyApp(param.Parameterized):
         """Fit as many kv-columns as possible into available_width.
 
         Estimates the pixel width of a single column from the longest
-        key and value strings, using ~7.8px per character at 13px
-        monospace plus padding.
+        key and value strings plus padding.
         """
         if not features:
             return 1
-        char_px = 7.8  # approximate width of one character at 13px monospace
         pad_px = 24  # padding between key, value, and next column
         max_key = max(len(str(k)) for k in features.keys())
         max_val = max(len(str(v)) for v in features.values())
-        col_width = (max_key + max_val) * char_px + pad_px
+        col_width = (max_key + max_val) * self._CHAR_PX + pad_px
         n_cols = max(1, int(available_width / col_width))
         return n_cols
 
@@ -687,8 +685,7 @@ class AstronomalyApp(param.Parameterized):
     def _build_controls_row(self):
         """Build the persistent sort/retrain/delete controls row.
 
-        Called once from view(); the resulting Row and its widgets are
-        stored on self and never reparented.
+        Called once from view(); the row is never reparented.
         """
 
         def _fixed_btn(name, width):
@@ -1104,11 +1101,16 @@ class AstronomalyApp(param.Parameterized):
             margin=0,
             styles={"gap": "4px"},
         )
-        self._controls_row = self._build_controls_row()
+        controls_row = self._build_controls_row()
+        unlabelled_row = pn.Row(
+            self._btn_unlabelled,
+            margin=0,
+            styles={"gap": "4px"},
+        )
         controls_box = pn.Column(
             nav_row,
-            self._controls_row,
-            self._btn_unlabelled,
+            controls_row,
+            unlabelled_row,
             margin=0,
             styles={**self.BOX_STYLE, "gap": "4px"},
         )

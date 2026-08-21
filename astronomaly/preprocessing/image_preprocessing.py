@@ -107,6 +107,34 @@ def image_transform_scale(img):
     return (img - img.min()) / (img.max() - img.min())
 
 
+ASINH_SOFTENING = 0.1  # astropy AsinhStretch default
+LOG_A = 1000.0  # astropy LogStretch default
+
+
+def image_transform_multistretch(img):
+    """
+    The ms3 input representation: linear, asinh and log stretches of a cutout
+    stacked as the three network channels, replacing grayscale triplication so
+    faint diffuse structure is visible to the encoders.
+
+    Parameters
+    ----------
+    img : np.ndarray
+        Input image
+
+    Returns
+    -------
+    np.ndarray
+        Three-channel float32 image (linear, asinh, log)
+
+    """
+
+    s = image_transform_scale(img)
+    asinh_ch = np.arcsinh(s / ASINH_SOFTENING) / np.arcsinh(1.0 / ASINH_SOFTENING)
+    log_ch = np.log1p(LOG_A * s) / np.log1p(LOG_A)
+    return np.dstack([s, asinh_ch, log_ch]).astype(np.float32)
+
+
 def image_transform_resize(img, new_shape):
     """
     Resize an image to new dimensions (e.g. to feed into a deep learning 

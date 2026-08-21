@@ -539,3 +539,41 @@ def pca_based_initial_selection(features, N):
     anomalies = anomalies.sort_values('score', ascending=False)
 
     return anomalies
+
+
+def furthest_point_initial_selection(features, N, seed=0):
+    """
+    Selects an initial sample by farthest-first traversal: a random first
+    source, then repeatedly the source furthest in feature space from all
+    sources chosen so far, so the sample spreads across the whole pool.
+    Each pick costs one pass over the pool (no pairwise distances), so the
+    selection stays linear in the number of sources.
+
+    Parameters
+    ----------
+    features : pd.DataFrame
+        The features to select sources from.
+    N : int
+        The number of initial sources to select
+    seed : int, optional
+        Seed for the random choice of the first source.
+    """
+    rng = np.random.default_rng(seed)
+    X = features.to_numpy()
+    first = int(rng.integers(len(X)))
+    chosen = [first]
+    dist = np.linalg.norm(X - X[first], axis=1)
+    for _ in range(N - 1):
+        nxt = int(dist.argmax())
+        chosen.append(nxt)
+        dist = np.minimum(dist, np.linalg.norm(X - X[nxt], axis=1))
+    selected_inds = features.index[chosen]
+
+    anomalies = pd.DataFrame(
+        [0]*len(features),
+        index=features.index,
+        columns=['score'])
+    anomalies.loc[selected_inds] = 5
+    anomalies = anomalies.sort_values('score', ascending=False)
+
+    return anomalies

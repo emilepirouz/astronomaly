@@ -55,6 +55,7 @@ class Controller:
         self.dataset = pipeline_dict["dataset"]
         self.features = pipeline_dict["features"]
         self.anomaly_scores = pipeline_dict["anomaly_scores"]
+        self.initial_scores = self.anomaly_scores["score"].copy()
         if "visualisation" in list(pipeline_dict.keys()):
             self.visualisation = pipeline_dict["visualisation"]
         if "active_learning" in list(pipeline_dict.keys()):
@@ -190,7 +191,8 @@ class Controller:
         """
         Resets the human-in-the-loop state. Drops the human_label column and
         every column derived from it (trained_score, predicted_user_score,
-        acquisition), and removes the persisted ml_scores.csv.
+        acquisition), restores the pre-human 'score' column, and removes the
+        persisted ml_scores.csv.
         """
         derived_cols = [
             "human_label",
@@ -201,6 +203,7 @@ class Controller:
         drop_cols = [c for c in derived_cols if c in self.anomaly_scores.columns]
         if drop_cols:
             self.anomaly_scores.drop(columns=drop_cols, inplace=True)
+        self.anomaly_scores["score"] = self.initial_scores
         if self.active_learning is not None:
             csv_path = os.path.join(self.active_learning.output_dir, "ml_scores.csv")
             if os.path.exists(csv_path):
