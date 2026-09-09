@@ -3,14 +3,15 @@
 One controlled experiment, run once per configuration. The pipeline is fixed:
 
     frozen BYOL features -> PCA-52 (computed once, cached) -> choose initial
-    batch -> GP-EI active-learning loop to N labels -> score per budget
+    batch -> scorer + EI active-learning loop to N labels -> score per budget
 
-The catalogue's expert scores stand in for the scientist. Only two things
+The catalogue's expert scores stand in for the scientist. Only three things
 vary across configs, passed on the command line:
   --init         pc1 | furthest_point | random   (how the first batch is chosen)
-  --acquisition  ei | random                     (how each next batch is chosen)
+  --scorer       gp | rf                         (the regression model)
+  --acquisition  ei | greedy | random            (how each next batch is chosen)
 
-Everything else (features, PCA, GP, evaluation) is held identical so that a
+Everything else (features, PCA, evaluation) is held identical so that a
 difference between two configs isolates the mechanism under test. Stochastic
 inits are averaged over --seeds runs (mean +/- std); pc1 is deterministic.
 
@@ -62,12 +63,16 @@ def init_random(features, n, seed):
 
 INITS = {"pc1": init_pc1, "furthest_point": init_furthest_point, "random": init_random}
 
+SCORERS = {"gp": protege.GaussianProcess, "rf": protege.RandomForest}
+
 
 # ---------------------------------------------------------------- acquisition loops
-def run_gp_al(
+def run_al(
     features,
     labels,
     init_scores,
+    scorer,
+    acquisition,
     output_dir,
     steps,
     initial_steps,
@@ -75,21 +80,27 @@ def run_gp_al(
     ei_tradeoff,
     snapshot_budgets,
 ):
-    """GP active learning. Labels the initial batch, retrains, then repeatedly
-    labels the top-EI batch until the label budget is spent."""
+    """Active learning with the given scorer class. Labels the initial batch,
+    retrains, then repeatedly labels the top-acquisition batch until the label
+    budget is spent. Returns (snapshots, churn) where churn is a list of
+    (n_labelled, fraction of the top-100 ranking replaced since the previous
+    refit)."""
     scores = init_scores.copy()
     scores["human_label"] = -1
-    gp = protege.GaussianProcess(
-        features, force_rerun=True, output_dir=output_dir, ei_tradeoff=ei_tradeoff
+    model = scorer(
+        features, force_rerun=True, output_dir=output_dir,
+        ei_tradeoff=ei_tradeoff, acquisition=acquisition,
     )
     snapshots = {}
+    churn = []
 
     scores.sort_values("score", ascending=False, inplace=True)
     inds = scores[scores.human_label == -1].index[:initial_steps]
     scores.loc[inds, "human_label"] = labels.loc[inds, "human_label"]
-    out = gp.run(gp.combine_data_frames(features, scores))
+    out = model.run(model.combine_data_frames(features, scores))
     scores["trained_score"] = out["trained_score"]
     scores["acquisition"] = out["acquisition"]
+    prev_top = set(scores["trained_score"].nlargest(100).index)
     if initial_steps in snapshot_budgets:
         snapshots[initial_steps] = scores.copy()
 
@@ -100,14 +111,17 @@ def run_gp_al(
             .index[:steps]
         )
         scores.loc[inds, "human_label"] = labels.loc[inds, "human_label"]
-        out = gp.run(gp.combine_data_frames(features, scores))
+        out = model.run(model.combine_data_frames(features, scores))
         scores["trained_score"] = out["trained_score"]
         scores["acquisition"] = out["acquisition"]
         n_labelled = (i + 1) * steps
+        top = set(scores["trained_score"].nlargest(100).index)
+        churn.append((n_labelled, 1 - len(top & prev_top) / 100))
+        prev_top = top
         if n_labelled in snapshot_budgets:
             snapshots[n_labelled] = scores.copy()
 
-    return snapshots
+    return snapshots, churn
 
 
 def run_random_ranking(features, seed, snapshot_budgets):
@@ -150,7 +164,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", required=True)
     ap.add_argument("--init", choices=list(INITS), default="furthest_point")
-    ap.add_argument("--acquisition", choices=["ei", "random"], default="ei")
+    ap.add_argument("--scorer", choices=list(SCORERS), default="gp")
+    ap.add_argument("--acquisition", choices=["ei", "greedy", "random"], default="ei")
     ap.add_argument("--seeds", type=int, default=5)
     ap.add_argument(
         "--byol-parquet",
@@ -171,6 +186,13 @@ def main():
     ap.add_argument("--steps", type=int, default=10)
     ap.add_argument("--n-labels", type=int, default=200)
     ap.add_argument("--ei-tradeoff", type=float, default=3.0)
+    ap.add_argument(
+        "--subsample",
+        type=float,
+        default=1.0,
+        help="fraction of the eval pool drawn per seed (<1 enables the "
+        "consistency protocol; agreement computed by stability_eval.py)",
+    )
     args = ap.parse_args()
 
     out_dir = os.path.join(args.base_dir, args.name)
@@ -188,7 +210,8 @@ def main():
         features_pca = load_pca_features(args.byol_parquet, args.n_components, cache)
     features_eval = features_pca.loc[labels.index]
     print(
-        f"[{args.name}] init={args.init} acq={args.acquisition} seeds={args.seeds} "
+        f"[{args.name}] init={args.init} scorer={args.scorer} "
+        f"acq={args.acquisition} seeds={args.seeds} "
         f"| eval sources={len(features_eval)}",
         flush=True,
     )
@@ -197,15 +220,32 @@ def main():
 
     # metrics[seed][budget] = {metric: value}
     per_seed = []
+    churn_rows = []
+    final_scores = {}
     for seed in range(args.seeds):
-        if args.acquisition == "random":
-            snaps = run_random_ranking(features_eval, seed, snapshot_budgets)
+        if args.subsample < 1.0:
+            rng = np.random.default_rng(10_000 + seed)
+            pick = labels.index[
+                rng.choice(
+                    len(labels),
+                    size=int(args.subsample * len(labels)),
+                    replace=False,
+                )
+            ]
+            pool_features, pool_labels = features_eval.loc[pick], labels.loc[pick]
         else:
-            init_scores = INITS[args.init](features_eval, args.initial_steps, seed)
-            snaps = run_gp_al(
-                features_eval,
-                labels,
+            pool_features, pool_labels = features_eval, labels
+
+        if args.acquisition == "random":
+            snaps = run_random_ranking(pool_features, seed, snapshot_budgets)
+        else:
+            init_scores = INITS[args.init](pool_features, args.initial_steps, seed)
+            snaps, churn = run_al(
+                pool_features,
+                pool_labels,
                 init_scores,
+                SCORERS[args.scorer],
+                args.acquisition,
                 out_dir,
                 args.steps,
                 args.initial_steps,
@@ -213,9 +253,11 @@ def main():
                 args.ei_tradeoff,
                 snapshot_budgets,
             )
+            churn_rows += [{"seed": seed, "budget": b, "churn": c} for b, c in churn]
         per_seed.append(
-            {b: metrics_for(s["trained_score"], labels) for b, s in snaps.items()}
+            {b: metrics_for(s["trained_score"], pool_labels) for b, s in snaps.items()}
         )
+        final_scores[f"seed{seed}"] = snaps[max(snaps)]["trained_score"]
         print(f"  seed {seed} done", flush=True)
 
     # aggregate: mean +/- std over seeds, per budget
@@ -234,6 +276,13 @@ def main():
 
     out_csv = os.path.join(out_dir, f"{args.name}_metrics.csv")
     results.to_csv(out_csv)
+    if churn_rows:
+        pd.DataFrame(churn_rows).to_csv(
+            os.path.join(out_dir, f"{args.name}_churn.csv"), index=False
+        )
+    rankings = pd.DataFrame(final_scores)
+    rankings.index.name = "objid"
+    rankings.to_csv(os.path.join(out_dir, f"{args.name}_rankings.csv"))
     print(f"[{args.name}] wrote {out_csv}", flush=True)
     key = ["recall@200_mean", "recall@200_std", "Spearman rho_mean", "Spearman rho_std"]
     print(
