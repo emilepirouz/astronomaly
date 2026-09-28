@@ -57,6 +57,7 @@ def run_pipeline():
         display_transform_function=display_transform_function,
         display_image_size=424,
         display_interpolation=None,
+        context_factor=5,
         suppress_printing=True,
         output_dir=output_dir,
         catalogue=catalogue)

@@ -3,6 +3,7 @@ import sys
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
@@ -13,6 +14,8 @@ from bokeh.models import ColumnDataSource, PrintfTickFormatter, Whisker
 from bokeh.plotting import figure
 from PIL import Image
 
+from astronomaly.preprocessing.image_preprocessing import DISPLAY_STRETCHES
+
 # Constants
 GRID_SIZE = 5
 GRID_PAGE_SIZE = GRID_SIZE * GRID_SIZE
@@ -21,6 +24,7 @@ CACHE_MB = 500
 THUMB_CACHE_MB = 50
 MODE_SINGLE = "single"
 MODE_GRID = "grid"
+MODE_CONTEXT = "context"
 RANDOM_KEY = "__random__"
 FONT = '"IBM Plex Mono", "Courier New", monospace'
 PLOT_TEXT_COLOR = "#2A2A2A"
@@ -201,8 +205,10 @@ class AstronomalyApp(param.Parameterized):
     Renders three notebook cells:
 
     - view() — scoring interface with image/light-curve/raw-features
-      display, navigation, label buttons, sort, retrain, grid mode.
-    - visualization(start, end) — UMAP scatter with click-to-detail;
+      display, navigation, label buttons, sort, retrain, a single/grid/
+      context view cycle and a linear/asinh/log stretch cycle (the last
+      two for FITS image datasets only).
+    - visualisation(start, end) — UMAP scatter with click-to-detail;
       start/end slice the embedding positionally.
     - log_panel() — timestamped activity log.
 
@@ -219,8 +225,9 @@ class AstronomalyApp(param.Parameterized):
     # Reactive states triggered on changes
     current_index = param.Integer(default=0, bounds=(0, None))
     view_mode = param.ObjectSelector(
-        default=MODE_SINGLE, objects=[MODE_SINGLE, MODE_GRID]
+        default=MODE_SINGLE, objects=[MODE_SINGLE, MODE_GRID, MODE_CONTEXT]
     )
+    stretch = param.ObjectSelector(default="linear", objects=list(DISPLAY_STRETCHES))
 
     BOX_GAP = 4
     BOX_STYLE = {
@@ -243,6 +250,10 @@ class AstronomalyApp(param.Parameterized):
         self.max_id = controller.get_max_id()
         self.data_type = controller.get_data_type()
         self.param["current_index"].bounds = (0, self.max_id - 1)
+        # Context view and stretch selection need the FITS-backed ImageDataset
+        self._has_fits = controller.check_if_fits_file()
+        modes = [MODE_SINGLE, MODE_GRID] + ([MODE_CONTEXT] if self._has_fits else [])
+        self._next_mode = dict(zip(modes, modes[1:] + modes[:1]))
         self._image_cache: OrderedDict = OrderedDict()
         self._cache_bytes = 0
         self._cache_max_bytes = CACHE_MB * 1024 * 1024
@@ -339,14 +350,23 @@ class AstronomalyApp(param.Parameterized):
         )
         self._search_input.param.watch(self._on_search, "value")
 
-        # View mode toggle
+        # View mode cycle; the label names the next mode ("context" needs the width)
         self._btn_toggle = pn.widgets.Button(
-            name="Grid",
-            width=80,
+            name=self._next_mode[self.view_mode],
+            width=100,
             margin=0,
             stylesheets=self.BTN_STYLE,
         )
         self._btn_toggle.on_click(self._on_toggle)
+
+        # Display stretch cycle; the label names the current stretch
+        self._btn_stretch = pn.widgets.Button(
+            name=self.stretch,
+            width=80,
+            margin=0,
+            stylesheets=self.BTN_STYLE,
+        )
+        self._btn_stretch.on_click(self._on_stretch)
 
         # Unlabelled-first toggle
         self._unlabelled_first = False
@@ -511,10 +531,11 @@ class AstronomalyApp(param.Parameterized):
     def _apply_sort(self, col):
         """Sort by the given column key, update state, clear cache, and reset."""
         self._sort_col = col
-        self._image_cache.clear()
-        self._thumb_cache.clear()
-        self._cache_bytes = 0
-        self._thumb_cache_bytes = 0
+        with self._cache_lock:
+            self._image_cache.clear()
+            self._thumb_cache.clear()
+            self._cache_bytes = 0
+            self._thumb_cache_bytes = 0
         self._grid_page = None
         if col == RANDOM_KEY:
             self.controller.randomise_ml_scores(self._unlabelled_first)
@@ -756,14 +777,19 @@ class AstronomalyApp(param.Parameterized):
             self.current_index = idx
             self._search_input.value = ""
 
-    # View toggle callback
+    # View mode and stretch cycle callbacks
     def _on_toggle(self, event):
-        if self.view_mode == MODE_SINGLE:
-            self.view_mode = MODE_GRID
-            self._btn_toggle.name = "Single"
-        else:
-            self.view_mode = MODE_SINGLE
-            self._btn_toggle.name = "Grid"
+        self.view_mode = self._next_mode[self.view_mode]
+
+    def _on_stretch(self, event):
+        names = list(DISPLAY_STRETCHES)
+        self.stretch = names[(names.index(self.stretch) + 1) % len(names)]
+
+    def _on_stretch_change(self, event):
+        """Relabel the stretch button and re-render everything on screen."""
+        self._btn_stretch.name = self.stretch
+        self._grid_page = None
+        self._update_view()
 
     # Calculating grid start position
     def _current_page(self):
@@ -776,34 +802,55 @@ class AstronomalyApp(param.Parameterized):
     def _get_object_id(self, index: int) -> str:
         return str(self.controller.get_original_id_from_index(index))
 
-    def _get_display_data(self, index: int):
-        """Return display data for index from the LRU image cache.
+    def _cached(self, key: tuple, fetch: Callable[[], io.BytesIO]) -> io.BytesIO:
+        """Return fetch() through the LRU image cache under key.
 
         Foreground fetches block on a cache miss. Background prefetch threads
         share the cache via _cache_lock; the disk read happens outside
         the lock so other threads can progress.
         """
         with self._cache_lock:
-            if index in self._image_cache:
-                self._image_cache.move_to_end(index)
-                return self._image_cache[index]
-        obj_id = self._get_object_id(index)
-        data = self.controller.get_display_data(obj_id)
+            if key in self._image_cache:
+                self._image_cache.move_to_end(key)
+                return self._image_cache[key]
+        data = fetch()
         with self._cache_lock:
-            self._image_cache[index] = data
-            self._cache_bytes += sys.getsizeof(data)
-            while (
-                self._cache_bytes > self._cache_max_bytes and len(self._image_cache) > 1
-            ):
-                _, evicted = self._image_cache.popitem(last=False)
-                self._cache_bytes -= sys.getsizeof(evicted)
-            return data
+            if key not in self._image_cache:
+                self._image_cache[key] = data
+                self._cache_bytes += sys.getsizeof(data)
+                while (
+                    self._cache_bytes > self._cache_max_bytes
+                    and len(self._image_cache) > 1
+                ):
+                    _, evicted = self._image_cache.popitem(last=False)
+                    self._cache_bytes -= sys.getsizeof(evicted)
+            return self._image_cache[key]
+
+    def _get_display_data(self, index: int):
+        """Return the display cutout for index, cached per stretch."""
+        kwargs = {"stretch": self.stretch} if self._has_fits else {}
+        return self._cached(
+            (MODE_SINGLE, kwargs.get("stretch"), index),
+            lambda: self.controller.get_display_data(
+                self._get_object_id(index), **kwargs
+            ),
+        )
+
+    def _get_context_data(self, index: int):
+        """Return the context field for index, cached per stretch."""
+        stretch = self.stretch
+        return self._cached(
+            (MODE_CONTEXT, stretch, index),
+            lambda: self.controller.get_context_data(
+                self._get_object_id(index), stretch=stretch
+            ),
+        )
 
     def _get_cell_data(self, index: int, thumb_size: int):
         """Return cell-display data for the given index.
 
         For image data, returns PNG bytes resized to thumb_size (Lanczos),
-        cached in a separate LRU keyed by (index, thumb_size).
+        cached in a separate LRU keyed by (stretch, index, thumb_size).
 
         For non-image data types, returns the full structured payload from
         _get_display_data unchanged.
@@ -811,7 +858,7 @@ class AstronomalyApp(param.Parameterized):
         if self.data_type != "image":
             return self._get_display_data(index)
 
-        cache_key = (index, thumb_size)
+        cache_key = (self.stretch, index, thumb_size)
         with self._cache_lock:
             if cache_key in self._thumb_cache:
                 self._thumb_cache.move_to_end(cache_key)
@@ -850,7 +897,6 @@ class AstronomalyApp(param.Parameterized):
         def cb(_event):
             if obj_pos == self.current_index:
                 self.view_mode = MODE_SINGLE
-                self._btn_toggle.name = "Grid"
             else:
                 self.current_index = obj_pos
 
@@ -883,6 +929,15 @@ class AstronomalyApp(param.Parameterized):
     def _build_single_content(self):
         """Return the image pane for single mode."""
         return self._get_display_pane(self.current_index)
+
+    def _build_context_content(self):
+        """Return the context-field pane for context mode."""
+        return make_display_pane(
+            self._get_context_data(self.current_index),
+            "image",
+            width=self.image_size,
+            height=self.image_size,
+        )
 
     def _build_grid_content(self):
         """Return the grid Column.
@@ -978,26 +1033,16 @@ class AstronomalyApp(param.Parameterized):
         """Submit nearby fetches to the background executor.
 
         Single mode targets ±PREFETCH_SINGLE_RADIUS neighbours plus the
-        current grid page. Grid mode targets the previous and next pages.
+        current grid page; context mode the neighbours' context fields;
+        grid mode the previous and next pages.
         Returns immediately; submission is non-blocking and idempotent —
         already-inflight or already-cached items are skipped.
 
-        Inflight is tracked by idx alone (not (idx, thumb_size))
-        because the worker handles both image fetch and thumbnail build,
-        and the grid thumbnail size is fixed per app instance.
+        Inflight is tracked by idx alone: the worker reads the current
+        mode and stretch itself, so a stale submission at worst warms a
+        variant that is no longer on screen.
         """
-        if self.view_mode == MODE_SINGLE:
-            targets = [
-                (self.current_index + d) % self.max_id
-                for d in range(
-                    -self.PREFETCH_SINGLE_RADIUS, self.PREFETCH_SINGLE_RADIUS + 1
-                )
-                if d != 0
-            ]
-            page_start = self._page_start()
-            page_end = min(page_start + GRID_PAGE_SIZE, self.max_id)
-            targets.extend(range(page_start, page_end))
-        else:
+        if self.view_mode == MODE_GRID:
             last_page = (self.max_id - 1) // GRID_PAGE_SIZE
             page = self._current_page()
             targets = []
@@ -1006,6 +1051,18 @@ class AstronomalyApp(param.Parameterized):
                 start = adj_page * GRID_PAGE_SIZE
                 end = min(start + GRID_PAGE_SIZE, self.max_id)
                 targets.extend(range(start, end))
+        else:
+            targets = [
+                (self.current_index + d) % self.max_id
+                for d in range(
+                    -self.PREFETCH_SINGLE_RADIUS, self.PREFETCH_SINGLE_RADIUS + 1
+                )
+                if d != 0
+            ]
+            if self.view_mode == MODE_SINGLE:
+                page_start = self._page_start()
+                page_end = min(page_start + GRID_PAGE_SIZE, self.max_id)
+                targets.extend(range(page_start, page_end))
         with self._cache_lock:
             if len(self._prefetch_inflight) >= self.PREFETCH_INFLIGHT_CAP:
                 return
@@ -1016,30 +1073,18 @@ class AstronomalyApp(param.Parameterized):
                 self._prefetch_executor.submit(self._prefetch_one, idx)
 
     def _prefetch_one(self, idx: int) -> None:
-        """Worker: ensure full image and grid thumbnail are cached for idx.
+        """Worker: warm the cache for idx in the current view mode.
 
-        Idempotent and exception-safe. Skips the disk read if the full
-        image is already cached, but still builds the thumbnail if the
-        thumbnail cache is missing it.
+        Idempotent and exception-safe. Outside context mode both the full
+        image and, for image data, the grid thumbnail are cached.
         """
         try:
-            with self._cache_lock:
-                full_present = idx in self._image_cache
-            if not full_present:
-                obj_id = self._get_object_id(idx)
-                data = self.controller.get_display_data(obj_id)
-                with self._cache_lock:
-                    if idx not in self._image_cache:
-                        self._image_cache[idx] = data
-                        self._cache_bytes += sys.getsizeof(data)
-                        while (
-                            self._cache_bytes > self._cache_max_bytes
-                            and len(self._image_cache) > 1
-                        ):
-                            _, evicted = self._image_cache.popitem(last=False)
-                            self._cache_bytes -= sys.getsizeof(evicted)
-            if self.data_type == "image":
-                self._get_cell_data(idx, self._grid_thumb_size())
+            if self.view_mode == MODE_CONTEXT:
+                self._get_context_data(idx)
+            else:
+                self._get_display_data(idx)
+                if self.data_type == "image":
+                    self._get_cell_data(idx, self._grid_thumb_size())
         finally:
             with self._cache_lock:
                 self._prefetch_inflight.discard(idx)
@@ -1053,17 +1098,21 @@ class AstronomalyApp(param.Parameterized):
 
     # Reactive update
     def _update_view(self):
-        """Swap inner content between single and grid; refresh side state."""
+        """Swap inner content between single, grid and context; refresh side state."""
+        self._btn_toggle.name = self._next_mode[self.view_mode]
         self._btn_prev.name = "<<" if self.view_mode == MODE_GRID else "<"
         self._btn_next.name = ">>" if self.view_mode == MODE_GRID else ">"
-        if self.view_mode == MODE_SINGLE:
-            self._grid_page = None
-            self._content.objects = [self._build_single_content()]
-        else:
+        if self.view_mode == MODE_GRID:
             if self._grid_page != self._current_page():
                 self._content.objects = [self._build_grid_content()]
             else:
                 self._grid_nav()
+        else:
+            self._grid_page = None
+            if self.view_mode == MODE_SINGLE:
+                self._content.objects = [self._build_single_content()]
+            else:
+                self._content.objects = [self._build_context_content()]
         self._update_info_id()
         self._update_label_highlight()
         self._update_right_panel()
@@ -1093,14 +1142,15 @@ class AstronomalyApp(param.Parameterized):
             margin=0,
             styles=self.BOX_STYLE,
         )
-        nav_row = pn.Row(
+        nav_widgets = [
             self._btn_prev,
             self._search_input,
             self._btn_next,
             self._btn_toggle,
-            margin=0,
-            styles={"gap": "4px"},
-        )
+        ]
+        if self._has_fits:
+            nav_widgets.append(self._btn_stretch)
+        nav_row = pn.Row(*nav_widgets, margin=0, styles={"gap": "4px"})
         controls_row = self._build_controls_row()
         unlabelled_row = pn.Row(
             self._btn_unlabelled,
@@ -1128,6 +1178,7 @@ class AstronomalyApp(param.Parameterized):
         self._update_label_highlight()
         self._right_panel = self._build_right_panel()
         self.param.watch(lambda e: self._update_view(), ["current_index", "view_mode"])
+        self.param.watch(self._on_stretch_change, "stretch")
         self._prefetch()
         return pn.Row(
             pn.Row(
@@ -1197,7 +1248,7 @@ class AstronomalyApp(param.Parameterized):
             fontscale=0.9,
         )
 
-    def visualization(self, start: int = 0, end: int | None = None):
+    def visualisation(self, start: int = 0, end: int | None = None):
         """Build and return the visualisation panel for a separate notebook cell.
 
         Returns a Panel layout with a scatter plot (left) and a clicked-object

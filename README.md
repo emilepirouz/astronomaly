@@ -60,7 +60,7 @@ Open `notebooks/astronomaly_notebook.ipynb` and set `PIPELINE` to a pipeline scr
 Run all cells: the scoring interface, UMAP visualisation, and activity log render in turn.
 
 For large embeddings the visualisation can be sliced:<br>
-`app.visualization(start=0, end=100_000)`
+`app.visualisation(start=0, end=100_000)`
 
 #### Option B: JavaScript frontend
 

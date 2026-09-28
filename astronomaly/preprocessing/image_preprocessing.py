@@ -111,6 +111,60 @@ ASINH_SOFTENING = 0.1  # astropy AsinhStretch default
 LOG_A = 1000.0  # astropy LogStretch default
 
 
+def _asinh_stretch(scaled):
+    return np.arcsinh(scaled / ASINH_SOFTENING) / np.arcsinh(1.0 / ASINH_SOFTENING)
+
+
+def _log_stretch(scaled):
+    return np.log1p(LOG_A * scaled) / np.log1p(LOG_A)
+
+
+def image_transform_asinh_stretch(img):
+    """
+    The ms3 asinh channel on its own: min-max scale, then asinh stretch.
+
+    Parameters
+    ----------
+    img : np.ndarray
+        Input image
+
+    Returns
+    -------
+    np.ndarray
+        Stretched image in [0, 1]
+
+    """
+
+    return _asinh_stretch(image_transform_scale(img))
+
+
+def image_transform_log_stretch(img):
+    """
+    The ms3 log channel on its own: min-max scale, then log stretch.
+
+    Parameters
+    ----------
+    img : np.ndarray
+        Input image
+
+    Returns
+    -------
+    np.ndarray
+        Stretched image in [0, 1]
+
+    """
+
+    return _log_stretch(image_transform_scale(img))
+
+
+# Display stretches the frontend can switch between; these are the ms3 channels
+DISPLAY_STRETCHES = {
+    'linear': image_transform_scale,
+    'asinh': image_transform_asinh_stretch,
+    'log': image_transform_log_stretch,
+}
+
+
 def image_transform_multistretch(img):
     """
     The ms3 input representation: linear, asinh and log stretches of a cutout
@@ -130,9 +184,7 @@ def image_transform_multistretch(img):
     """
 
     s = image_transform_scale(img)
-    asinh_ch = np.arcsinh(s / ASINH_SOFTENING) / np.arcsinh(1.0 / ASINH_SOFTENING)
-    log_ch = np.log1p(LOG_A * s) / np.log1p(LOG_A)
-    return np.dstack([s, asinh_ch, log_ch]).astype(np.float32)
+    return np.dstack([s, _asinh_stretch(s), _log_stretch(s)]).astype(np.float32)
 
 
 def image_transform_resize(img, new_shape):

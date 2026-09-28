@@ -81,15 +81,23 @@ class Controller:
         self.module_name = module_name
         sys.path.append(pth)  # Allows importing the module from anywhere
 
-    def get_display_data(self, idx):
+    def get_display_data(self, idx, **kwargs):
         """
         Simply calls the underlying Dataset's function to return display data.
         """
 
         try:
-            return self.dataset.get_display_data(idx)
+            return self.dataset.get_display_data(idx, **kwargs)
         except KeyError:
             return None
+
+    def get_context_data(self, idx, stretch=None):
+        """
+        The field around an object with its window outlined; FITS image
+        datasets only.
+        """
+
+        return self.dataset.get_context_data(idx, stretch=stretch)
 
     def get_features(self, idx):
         """

@@ -10,22 +10,37 @@ from skimage.transform import resize
 import cv2
 from astronomaly.base.base_dataset import Dataset
 from astronomaly.base import logging_tools
+from astronomaly.preprocessing.image_preprocessing import DISPLAY_STRETCHES
 from astronomaly.utils import utils
 mpl.use('Agg')
 from matplotlib.backends.backend_agg import FigureCanvasAgg as FigureCanvas  # noqa: E402, E501
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.figure import Figure
 
+# Candidate scale-bar lengths for the context view, in arcminutes
+SCALE_BAR_ARCMIN = (0.5, 1, 2, 5, 10, 20)
 
-def convert_array_to_image(arr, plot_cmap='hot', interpolation='bicubic'):
+
+def convert_array_to_image(arr, plot_cmap='hot', interpolation='bicubic',
+                           scale_bar=None):
     """
-    Convert a numpy array to a PNG image as a BytesIO object.
+    Convert a numpy array to a PNG image as a BytesIO object. scale_bar, if
+    given, is (fraction of the image width, label) and is drawn in white at
+    the bottom left.
     """
     fig = Figure(figsize=(1, 1), dpi=4 * arr.shape[1])
     canvas = FigureCanvas(fig)
     ax = fig.add_axes([0., 0., 1., 1.])
     ax.set_axis_off()
     ax.imshow(arr, cmap=plot_cmap, origin='lower', interpolation=interpolation)
+
+    if scale_bar is not None:
+        frac, label = scale_bar
+        x0, y0 = 0.04, 0.04
+        ax.plot([x0, x0 + frac], [y0, y0], color='white', linewidth=0.3,
+                solid_capstyle='butt', transform=ax.transAxes)
+        ax.text(x0 + frac / 2, y0 + 0.02, label, color='white', fontsize=2,
+                ha='center', va='bottom', transform=ax.transAxes)
 
     output = io.BytesIO()
     canvas.print_png(output)
@@ -231,8 +246,9 @@ class ImageDataset(Dataset):
                  band_prefixes=[], bands_rgb={},
                  transform_function=None, display_transform_function=None,
                  plot_square=False, catalogue=None,
-                 plot_cmap='hot', 
+                 plot_cmap='hot',
                  display_interpolation=None,
+                 context_factor=5,
                  suppress_printing=False,
                  **kwargs):
         """
@@ -320,6 +336,10 @@ class ImageDataset(Dataset):
         interpolation : str, optional
             Allows interpolation in the display image so low res images don't
             look so blocky
+        context_factor : int, optional
+            How many times the single-view cutout the field returned by
+            get_context_data spans, so the cutout outline is always
+            1 / context_factor of the frame unless the image edge caps it
         suppress_printing : bool, optional
             Allows you to suppress output, which can be useful if you run this
             many times but is not recommended for first time calls.
@@ -457,6 +477,7 @@ class ImageDataset(Dataset):
         self.plot_square = plot_square
         self.plot_cmap = plot_cmap
         self.display_interpolation = display_interpolation
+        self.context_factor = context_factor
         self.catalogue = catalogue
         self.display_image_size = display_image_size
         self.band_prefixes = band_prefixes
@@ -637,7 +658,19 @@ class ImageDataset(Dataset):
         cutout = apply_transform(cutout, self.transform_function)
         return cutout
 
-    def get_display_data(self, idx):
+    def _display_window(self, idx):
+        """Object window side lengths (x, y) in image pixels."""
+        if self.adaptive_sizing:
+            sz = max(self.metadata.loc[idx, 'obj_size'], self.min_window_size)
+            return sz, sz
+        return self.window_size_x, self.window_size_y
+
+    def _display_half_extent(self, idx):
+        """Half extents (x, y) of the single-view cutout in image pixels."""
+        win_x, win_y = self._display_window(idx)
+        return int(win_x * 1.5), int(win_y * 1.5)
+
+    def get_display_data(self, idx, stretch=None):
         """
         Returns a single instance of the dataset in a form that is ready to be
         displayed by the web front end.
@@ -646,6 +679,9 @@ class ImageDataset(Dataset):
         ----------
         idx : str
             Index (should be a string to avoid ambiguity)
+        stretch : str, optional
+            Key into DISPLAY_STRETCHES; defaults to the configured
+            display_transform_function
 
         Returns
         -------
@@ -653,38 +689,66 @@ class ImageDataset(Dataset):
             Object ready to be passed directly to the frontend
         """
 
-        try:
-            img_name = self.metadata.loc[idx, 'original_image']
-        except KeyError:
-            return None
+        half_x, half_y = self._display_half_extent(idx)
+        box = self._display_window(idx) if self.plot_square else None
+        return self._render_cutout(idx, half_x, half_y, box, stretch)
 
-        this_image = self.images[img_name]
+    def get_context_data(self, idx, stretch=None):
+        """
+        Returns the field around a source with the single-view cutout
+        outlined and a scale bar, ready for the front end. The field spans
+        context_factor times the cutout, capped at the image size; the bar
+        is the longest candidate length within a quarter of the field.
+
+        Parameters
+        ----------
+        idx : str
+            Index (should be a string to avoid ambiguity)
+        stretch : str, optional
+            Key into DISPLAY_STRETCHES; defaults to the configured
+            display_transform_function
+
+        Returns
+        -------
+        png image object
+            Object ready to be passed directly to the frontend
+        """
+
+        disp_x, disp_y = self._display_half_extent(idx)
+        header = self.images[self.metadata.loc[idx, 'original_image']].metadata
+        half_x = min(self.context_factor * disp_x, header['NAXIS1'] // 2)
+        half_y = min(self.context_factor * disp_y, header['NAXIS2'] // 2)
+
+        width_arcmin = 2 * half_x * abs(header['CDELT1']) * 60
+        bar = max(a for a in SCALE_BAR_ARCMIN if a <= width_arcmin / 4)
+        scale_bar = (bar / width_arcmin, f"{bar:g}′")
+
+        return self._render_cutout(idx, half_x, half_y,
+                                   (2 * disp_x, 2 * disp_y), stretch,
+                                   scale_bar)
+
+    def _render_cutout(self, idx, half_x, half_y, box, stretch,
+                       scale_bar=None):
+        """
+        Reads a (2 * half_y, 2 * half_x) region centred on the source, zero
+        padded beyond the image edge, stretches it, resizes it to
+        display_image_size, outlines a centred box of the given image-pixel
+        dimensions if one is given, and converts it to PNG with the optional
+        scale bar.
+        """
+
+        this_image = self.images[self.metadata.loc[idx, 'original_image']]
         x0 = self.metadata.loc[idx, 'x']
         y0 = self.metadata.loc[idx, 'y']
 
-        if self.adaptive_sizing:
-            sz = self.metadata.loc[idx, 'obj_size']
-            if sz < self.min_window_size:
-                sz = self.min_window_size
-            this_window_size_x = sz
-            this_window_size_y = sz
-        else:
-            this_window_size_x = self.window_size_x
-            this_window_size_y = self.window_size_y
-
-        factor = 1.5
-        xmin = (int)(x0 - this_window_size_x * factor)
-        xmax = (int)(x0 + this_window_size_x * factor)
-        ymin = (int)(y0 - this_window_size_y * factor)
-        ymax = (int)(y0 + this_window_size_y * factor)
-
+        xmin, xmax = x0 - half_x, x0 + half_x
+        ymin, ymax = y0 - half_y, y0 + half_y
         xstart = max(xmin, 0)
         xend = min(xmax, this_image.metadata['NAXIS1'])
-
         ystart = max(ymin, 0)
         yend = min(ymax, this_image.metadata['NAXIS2'])
-        tot_size_x = int(2 * this_window_size_x * factor)
-        tot_size_y = int(2 * this_window_size_y * factor)
+        tot_size_x = 2 * half_x
+        tot_size_y = 2 * half_y
 
         naxis3_present = 'NAXIS3' in this_image.metadata.keys()
 
@@ -696,17 +760,16 @@ class ImageDataset(Dataset):
         else:
             shp = [tot_size_y, tot_size_x]
         cutout = np.zeros(shp)
-        # cutout[ystart - ymin:tot_size_y - (ymax - yend),
-        #        xstart - xmin:tot_size_x - (xmax - xend)] = img[ystart:yend,
-        #
-        #                                      xstart:xend]
 
         img_data = this_image.get_image_data(ystart, yend, xstart, xend)
         cutout[ystart - ymin:yend - ymin,
                xstart - xmin:xend - xmin] = img_data
         cutout = np.nan_to_num(cutout)
 
-        cutout = apply_transform(cutout, self.display_transform_function)
+        if stretch is None:
+            cutout = apply_transform(cutout, self.display_transform_function)
+        else:
+            cutout = DISPLAY_STRETCHES[stretch](cutout)
 
         if len(cutout.shape) > 2 and cutout.shape[-1] >= 3:
             new_cutout = np.zeros([cutout.shape[0], cutout.shape[1], 3])
@@ -714,20 +777,6 @@ class ImageDataset(Dataset):
             new_cutout[:, :, 1] = cutout[:, :, self.bands_rgb['g']]
             new_cutout[:, :, 2] = cutout[:, :, self.bands_rgb['b']]
             cutout = new_cutout
-
-        if self.plot_square:
-            offset_x = (tot_size_x - this_window_size_x) // 2
-            offset_y = (tot_size_y - this_window_size_y) // 2
-            x1 = offset_x
-            x2 = tot_size_x - offset_x
-            y1 = offset_y
-            y2 = tot_size_y - offset_y
-
-            mx = cutout.max()
-            cutout[y1:y2, x1] = mx
-            cutout[y1:y2, x2] = mx
-            cutout[y1, x1:x2] = mx
-            cutout[y2, x1:x2] = mx
 
         min_edge = min(cutout.shape[:2])
         max_edge = max(cutout.shape[:2])
@@ -746,8 +795,25 @@ class ImageDataset(Dataset):
                 new_shape.append(cutout.shape[-1])
             cutout = resize(cutout, new_shape, anti_aliasing=True)
 
+        if box is not None:
+            # The outline sits just outside the boxed region so the interior
+            # is exactly that region; a box wider than the frame (giants in a
+            # capped context field) becomes a border. Drawn after the resize
+            # so the line width is fixed in display pixels; the maximum value
+            # renders white under the 'hot' colormap
+            cy, cx = cutout.shape[0] // 2, cutout.shape[1] // 2
+            t = 2
+            hw = min(round(box[0] * cutout.shape[1] / tot_size_x / 2), cx - t)
+            hh = min(round(box[1] * cutout.shape[0] / tot_size_y / 2), cy - t)
+            mx = cutout.max()
+            cutout[cy - hh - t:cy + hh + t, cx - hw - t:cx - hw] = mx
+            cutout[cy - hh - t:cy + hh + t, cx + hw:cx + hw + t] = mx
+            cutout[cy - hh - t:cy - hh, cx - hw:cx + hw] = mx
+            cutout[cy + hh:cy + hh + t, cx - hw:cx + hw] = mx
+
         return convert_array_to_image(cutout, plot_cmap=self.plot_cmap,
-                                      interpolation=self.display_interpolation)
+                                      interpolation=self.display_interpolation,
+                                      scale_bar=scale_bar)
 
 
 class ImageThumbnailsDataset(Dataset):
