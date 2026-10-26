@@ -38,6 +38,3 @@ node_modules*
 
 .idea/*
 .ipynb_checkpoints/
-__pycache__/
-.ruff_cache/
-*.pyc

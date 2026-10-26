@@ -5,14 +5,15 @@ from astronomaly.base.base_pipeline import PipelineStage
 
 
 class TSNE_Plot(PipelineStage):
-    def __init__(self, perplexity=30, max_samples=2000, shuffle=False, **kwargs):
+    def __init__(self, perplexity=30, max_samples=2000, shuffle=False, 
+                 **kwargs):
         """
         Computes a t-SNE 2d visualisation of the data
 
         Parameters
         ----------
         perplexity : float, optional
-            The perplexity is related to the number of nearest neighbors that
+            The perplexity is related to the number of nearest neighbors that  
             is used in other manifold learning algorithms (see t-SNE
             documentation), by default 30
         max_samples : int, optional
@@ -20,12 +21,11 @@ class TSNE_Plot(PipelineStage):
             be the first 2000 samples if shuffle=False. This is very useful as
             t-SNE scales particularly badly with sample size.
         shuffle : bool, optional
-            Randomises the sample before selecting max_samples, by default
+            Randomises the sample before selecting max_samples, by default 
             False
         """
-        super().__init__(
-            perplexity=perplexity, max_samples=max_samples, shuffle=shuffle, **kwargs
-        )
+        super().__init__(perplexity=perplexity, max_samples=max_samples, 
+                         shuffle=shuffle, **kwargs)
         self.perplexity = perplexity
         self.max_samples = max_samples
         self.shuffle = shuffle
@@ -37,7 +37,7 @@ class TSNE_Plot(PipelineStage):
         Parameters
         ----------
         features : pd.DataFrame or similar
-            The input features to run on. Assumes the index is the id
+            The input features to run on. Assumes the index is the id 
             of each object and all columns are to be used as features.
 
         Returns
@@ -50,9 +50,10 @@ class TSNE_Plot(PipelineStage):
 
         if len(features) > self.max_samples:
             if not self.shuffle:
-                inds = features.index[: self.max_samples]
+                inds = features.index[:self.max_samples]
             else:
-                inds = np.random.choice(features.index, self.max_samples, replace=False)
+                inds = np.random.choice(features.index, self.max_samples, 
+                                        replace=False)
             features = features.loc[inds]
 
         ts = TSNE(perplexity=self.perplexity, learning_rate=10, max_iter=5000)

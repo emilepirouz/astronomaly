@@ -59,9 +59,6 @@ Start JupyterLab (or spawn a session on your cluster):<br>
 Open `notebooks/astronomaly_notebook.ipynb` and set `PIPELINE` to a pipeline script (e.g. `astronomaly/scripts/galaxy_zoo_example.py`), or a copy pointed at your desired dataset.
 Run all cells: the scoring interface, UMAP visualisation, and activity log render in turn.
 
-For large embeddings the visualisation can be sliced:<br>
-`app.visualisation(start=0, end=100_000)`
-
 #### Option B: JavaScript frontend
 
 `python astronomaly/frontend/run_server.py astronomaly/scripts/galaxy_zoo_example.py`
@@ -79,6 +76,7 @@ https://astronomaly.readthedocs.io/en/latest/
 
 Please cite Lochner and Bassett (2020) if you use Astronomaly (https://arxiv.org/abs/2010.11202).<br>
 Please also cite Lochner and Rudnick (2024) is you use Protege (https://arxiv.org/abs/2411.04188). <br>
+The Jupyter notebook frontend and this fork's changes to Protege (multi-stretch input, whitened furthest-point initialisation, median length-scale start, and a random-forest scorer for comparison) are described in E. N. Pirouz (2026), *Astronomaly Protégé: Improving Anomaly Discovery in Extragalactic Radio Surveys*, Honours thesis, Department of Computer Science, Stellenbosch University; comments in the code cite its sections as (Pirouz 2026, Sec. N.N).<br>
 Thank you to Sara Webb for designing the logo!
 
 

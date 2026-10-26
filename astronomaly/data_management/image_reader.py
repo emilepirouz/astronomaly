@@ -17,16 +17,14 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg as FigureCanvas  # n
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.figure import Figure
 
-# Candidate scale-bar lengths for the context view, in arcminutes
 SCALE_BAR_ARCMIN = (0.5, 1, 2, 5, 10, 20)
+CONTEXT_FACTOR = 5
 
 
 def convert_array_to_image(arr, plot_cmap='hot', interpolation='bicubic',
                            scale_bar=None):
     """
-    Convert a numpy array to a PNG image as a BytesIO object. scale_bar, if
-    given, is (fraction of the image width, label) and is drawn in white at
-    the bottom left.
+    Convert a numpy array to a PNG image as a BytesIO object.
     """
     fig = Figure(figsize=(1, 1), dpi=4 * arr.shape[1])
     canvas = FigureCanvas(fig)
@@ -248,7 +246,6 @@ class ImageDataset(Dataset):
                  plot_square=False, catalogue=None,
                  plot_cmap='hot',
                  display_interpolation=None,
-                 context_factor=5,
                  suppress_printing=False,
                  **kwargs):
         """
@@ -336,10 +333,6 @@ class ImageDataset(Dataset):
         interpolation : str, optional
             Allows interpolation in the display image so low res images don't
             look so blocky
-        context_factor : int, optional
-            How many times the single-view cutout the field returned by
-            get_context_data spans, so the cutout outline is always
-            1 / context_factor of the frame unless the image edge caps it
         suppress_printing : bool, optional
             Allows you to suppress output, which can be useful if you run this
             many times but is not recommended for first time calls.
@@ -477,7 +470,6 @@ class ImageDataset(Dataset):
         self.plot_square = plot_square
         self.plot_cmap = plot_cmap
         self.display_interpolation = display_interpolation
-        self.context_factor = context_factor
         self.catalogue = catalogue
         self.display_image_size = display_image_size
         self.band_prefixes = band_prefixes
@@ -659,14 +651,12 @@ class ImageDataset(Dataset):
         return cutout
 
     def _display_window(self, idx):
-        """Object window side lengths (x, y) in image pixels."""
         if self.adaptive_sizing:
             sz = max(self.metadata.loc[idx, 'obj_size'], self.min_window_size)
             return sz, sz
         return self.window_size_x, self.window_size_y
 
     def _display_half_extent(self, idx):
-        """Half extents (x, y) of the single-view cutout in image pixels."""
         win_x, win_y = self._display_window(idx)
         return int(win_x * 1.5), int(win_y * 1.5)
 
@@ -680,8 +670,7 @@ class ImageDataset(Dataset):
         idx : str
             Index (should be a string to avoid ambiguity)
         stretch : str, optional
-            Key into DISPLAY_STRETCHES; defaults to the configured
-            display_transform_function
+            Key into DISPLAY_STRETCHES; None uses display_transform_function
 
         Returns
         -------
@@ -695,29 +684,13 @@ class ImageDataset(Dataset):
 
     def get_context_data(self, idx, stretch=None):
         """
-        Returns the field around a source with the single-view cutout
-        outlined and a scale bar, ready for the front end. The field spans
-        context_factor times the cutout, capped at the image size; the bar
-        is the longest candidate length within a quarter of the field.
-
-        Parameters
-        ----------
-        idx : str
-            Index (should be a string to avoid ambiguity)
-        stretch : str, optional
-            Key into DISPLAY_STRETCHES; defaults to the configured
-            display_transform_function
-
-        Returns
-        -------
-        png image object
-            Object ready to be passed directly to the frontend
+        The field around a source, CONTEXT_FACTOR times the single-view
+        cutout, with that cutout outlined and a scale bar.
         """
-
         disp_x, disp_y = self._display_half_extent(idx)
         header = self.images[self.metadata.loc[idx, 'original_image']].metadata
-        half_x = min(self.context_factor * disp_x, header['NAXIS1'] // 2)
-        half_y = min(self.context_factor * disp_y, header['NAXIS2'] // 2)
+        half_x = min(CONTEXT_FACTOR * disp_x, header['NAXIS1'] // 2)
+        half_y = min(CONTEXT_FACTOR * disp_y, header['NAXIS2'] // 2)
 
         width_arcmin = 2 * half_x * abs(header['CDELT1']) * 60
         bar = max(a for a in SCALE_BAR_ARCMIN if a <= width_arcmin / 4)
@@ -729,14 +702,6 @@ class ImageDataset(Dataset):
 
     def _render_cutout(self, idx, half_x, half_y, box, stretch,
                        scale_bar=None):
-        """
-        Reads a (2 * half_y, 2 * half_x) region centred on the source, zero
-        padded beyond the image edge, stretches it, resizes it to
-        display_image_size, outlines a centred box of the given image-pixel
-        dimensions if one is given, and converts it to PNG with the optional
-        scale bar.
-        """
-
         this_image = self.images[self.metadata.loc[idx, 'original_image']]
         x0 = self.metadata.loc[idx, 'x']
         y0 = self.metadata.loc[idx, 'y']
@@ -796,11 +761,6 @@ class ImageDataset(Dataset):
             cutout = resize(cutout, new_shape, anti_aliasing=True)
 
         if box is not None:
-            # The outline sits just outside the boxed region so the interior
-            # is exactly that region; a box wider than the frame (giants in a
-            # capped context field) becomes a border. Drawn after the resize
-            # so the line width is fixed in display pixels; the maximum value
-            # renders white under the 'hot' colormap
             cy, cx = cutout.shape[0] // 2, cutout.shape[1] // 2
             t = 2
             hw = min(round(box[0] * cutout.shape[1] / tot_size_x / 2), cx - t)

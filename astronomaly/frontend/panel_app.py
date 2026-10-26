@@ -7,7 +7,6 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
-import numpy as np
 import panel as pn
 import param
 from bokeh.models import ColumnDataSource, PrintfTickFormatter, Whisker
@@ -20,25 +19,16 @@ from astronomaly.preprocessing.image_preprocessing import DISPLAY_STRETCHES
 GRID_SIZE = 5
 GRID_PAGE_SIZE = GRID_SIZE * GRID_SIZE
 GRID_GAP = 5  # px between grid cells (inner only)
+IMAGE_SIZE = 500  # px, the single image and the grid as a whole
+APP_WIDTH = 1300
 CACHE_MB = 500
-THUMB_CACHE_MB = 50
 MODE_SINGLE = "single"
 MODE_GRID = "grid"
 MODE_CONTEXT = "context"
 RANDOM_KEY = "__random__"
 FONT = '"IBM Plex Mono", "Courier New", monospace'
 PLOT_TEXT_COLOR = "#2A2A2A"
-DEFAULT_SCATTER_COLORS = [
-    "#1f77b4",
-    "#ff7f0e",
-    "#2ca02c",
-    "#d62728",
-    "#9467bd",
-    "#8c564b",
-    "#e377c2",
-    "#7f7f7f",
-]
-# Viridis-like palette matching the JS frontend's color axis
+# Magma, as on the JS frontend's colour axis
 VIS_PALETTE = ["#000004", "#2c115f", "#721f81", "#b73779", "#f1605d", "#feb078"]
 
 
@@ -54,26 +44,30 @@ def _style_axes(p: figure) -> None:
         axis.major_label_text_color = PLOT_TEXT_COLOR
 
 
-def _make_light_curve_figure(display_data: dict, width: int, height: int) -> figure:
-    """Build a Bokeh figure for light curve data."""
-    is_thumb = width < 150
-
-    plot_data_type = display_data["plot_data_type"][0]
-    is_mag = plot_data_type == "mag"
-    ylabel = "magnitude" if is_mag else "flux"
-
-    p = figure(
-        width=width,
-        height=height,
-        toolbar_location=None,
-        y_axis_label=None if is_thumb else ylabel,
-        x_axis_label=None if is_thumb else "mjd",
-    )
+def _new_figure(size: int, **labels) -> figure:
+    """A borderless square Bokeh figure in the app's plot style."""
+    p = figure(width=size, height=size, toolbar_location=None, **labels)
     p.background_fill_color = None
     p.border_fill_color = None
     p.outline_line_color = "#cccccc"
     p.grid.grid_line_color = "#e0e0e0"
     p.grid.grid_line_alpha = 0.5
+    return p
+
+
+def _make_light_curve_figure(display_data: dict, size: int) -> figure:
+    """Build a Bokeh figure for light curve data."""
+    is_thumb = size < 150
+
+    plot_data_type = display_data["plot_data_type"][0]
+    is_mag = plot_data_type == "mag"
+    ylabel = "magnitude" if is_mag else "flux"
+
+    p = _new_figure(
+        size,
+        y_axis_label=None if is_thumb else ylabel,
+        x_axis_label=None if is_thumb else "mjd",
+    )
 
     if is_mag:
         p.y_range.flipped = True
@@ -90,69 +84,53 @@ def _make_light_curve_figure(display_data: dict, width: int, height: int) -> fig
         p.xaxis.formatter = PrintfTickFormatter(format="%7.1f")
         p.yaxis.formatter = PrintfTickFormatter(format="%7.2f")
 
-    data_lists = display_data["data"]
-    error_lists = display_data["errors"]
-    filter_colors = display_data["filter_colors"]
     marker_size = 3 if is_thumb else 6
-
-    for i, band_data in enumerate(data_lists):
-        if not band_data:
-            continue
-        times = [pt[0] for pt in band_data]
-        vals = [pt[1] for pt in band_data]
-        color = (
-            filter_colors[i]
-            if filter_colors[i]
-            else DEFAULT_SCATTER_COLORS[i % len(DEFAULT_SCATTER_COLORS)]
+    bands = zip(
+        display_data["data"], display_data["errors"], display_data["filter_colors"]
+    )
+    for points, errors, color in bands:
+        color = color or PLOT_TEXT_COLOR
+        p.scatter(
+            [pt[0] for pt in points],
+            [pt[1] for pt in points],
+            size=marker_size,
+            color=color,
+            alpha=0.8,
         )
-
-        p.scatter(times, vals, size=marker_size, color=color, alpha=0.8)
-
-        if i < len(error_lists) and error_lists[i]:
-            err_data = error_lists[i]
+        if errors:
             source = ColumnDataSource(
                 data=dict(
-                    base=[e[0] for e in err_data],
-                    lower=[e[1] for e in err_data],
-                    upper=[e[2] for e in err_data],
+                    base=[e[0] for e in errors],
+                    lower=[e[1] for e in errors],
+                    upper=[e[2] for e in errors],
                 )
             )
-            whisker = Whisker(
-                source=source,
-                base="base",
-                lower="lower",
-                upper="upper",
-                line_color=color,
-                line_alpha=0.5,
-                upper_head=None,
-                lower_head=None,
+            p.add_layout(
+                Whisker(
+                    source=source,
+                    base="base",
+                    lower="lower",
+                    upper="upper",
+                    line_color=color,
+                    line_alpha=0.5,
+                    upper_head=None,
+                    lower_head=None,
+                )
             )
-            p.add_layout(whisker)
 
     return p
 
 
-def _make_raw_features_figure(display_data: dict, width: int, height: int) -> figure:
+def _make_raw_features_figure(display_data: dict, size: int) -> figure:
     """Build a Bokeh figure for raw features scatter."""
-    is_thumb = width < 150
+    is_thumb = size < 150
 
     categories = display_data["categories"]
     data_points = display_data["data"]
     x_vals = [pt[0] for pt in data_points]
     y_vals = [pt[1] for pt in data_points]
 
-    p = figure(
-        width=width,
-        height=height,
-        toolbar_location=None,
-        x_axis_label=None if is_thumb else "features",
-        y_axis_label=None,
-    )
-    p.background_fill_color = None
-    p.border_fill_color = None
-    p.outline_line_color = "#cccccc"
-    p.grid.grid_line_color = "#e0e0e0"
-    p.grid.grid_line_alpha = 0.5
+    p = _new_figure(size, x_axis_label=None if is_thumb else "features")
 
     marker_size = 3 if is_thumb else 6
     p.scatter(x_vals, y_vals, size=marker_size, color=PLOT_TEXT_COLOR, alpha=0.8)
@@ -178,27 +156,17 @@ def _make_raw_features_figure(display_data: dict, width: int, height: int) -> fi
     return p
 
 
-# Plot Container
-def make_display_pane(
-    display_data, data_type: str, width: int = 500, height: int = 500
-):
-    """Return the Panel pane appropriate for the given data_type."""
+def make_display_pane(display_data, data_type: str, size: int):
+    """Return the square Panel pane appropriate for the given data_type."""
     if data_type == "image":
-        return pn.pane.PNG(display_data, width=width, height=height, margin=0)
-
-    elif data_type == "light_curve":
-        fig = _make_light_curve_figure(display_data, width, height)
-        return pn.pane.Bokeh(fig, margin=0)
-
-    elif data_type == "raw_features":
-        fig = _make_raw_features_figure(display_data, width, height)
-        return pn.pane.Bokeh(fig, margin=0)
-
+        return pn.pane.PNG(display_data, width=size, height=size, margin=0)
+    if data_type == "light_curve":
+        fig = _make_light_curve_figure(display_data, size)
     else:
-        return pn.pane.Str(f"Unknown data type: {data_type}", margin=0)
+        fig = _make_raw_features_figure(display_data, size)
+    return pn.pane.Bokeh(fig, margin=0)
 
 
-# Astronomaly app
 class AstronomalyApp(param.Parameterized):
     """Panel-based interactive frontend for an Astronomaly pipeline.
 
@@ -208,22 +176,12 @@ class AstronomalyApp(param.Parameterized):
       display, navigation, label buttons, sort, retrain, a single/grid/
       context view cycle and a linear/asinh/log stretch cycle (the last
       two for FITS image datasets only).
-    - visualisation(start, end) — UMAP scatter with click-to-detail;
-      start/end slice the embedding positionally.
+    - visualisation() — UMAP scatter with click-to-detail.
     - log_panel() — timestamped activity log.
-
-    Parameters
-    ----------
-    controller : astronomaly.frontend.interface.Controller
-        Bridge between the pipeline output and the frontend.
-    image_size : int
-        Pixel size for the main display image and the grid as a whole.
-    app_width : int
-        Width of the rendered Panel layout.
     """
 
     # Reactive states triggered on changes
-    current_index = param.Integer(default=0, bounds=(0, None))
+    current_index = param.Integer(default=0)
     view_mode = param.ObjectSelector(
         default=MODE_SINGLE, objects=[MODE_SINGLE, MODE_GRID, MODE_CONTEXT]
     )
@@ -235,21 +193,12 @@ class AstronomalyApp(param.Parameterized):
         "padding": "8px 10px",
     }
 
-    def __init__(
-        self,
-        controller,
-        image_size: int = 500,
-        app_width: int = 1300,
-        **params,
-    ):
-        super().__init__(**params)
+    def __init__(self, controller):
+        super().__init__()
         self.controller = controller
-        self.image_size = image_size
-        self.app_width = app_width
-        self._right_panel_width = app_width - image_size - self.BOX_GAP - 85
+        self._right_panel_width = APP_WIDTH - IMAGE_SIZE - self.BOX_GAP - 85
         self.max_id = controller.get_max_id()
         self.data_type = controller.get_data_type()
-        self.param["current_index"].bounds = (0, self.max_id - 1)
         # Context view and stretch selection need the FITS-backed ImageDataset
         self._has_fits = controller.check_if_fits_file()
         modes = [MODE_SINGLE, MODE_GRID] + ([MODE_CONTEXT] if self._has_fits else [])
@@ -257,24 +206,16 @@ class AstronomalyApp(param.Parameterized):
         self._image_cache: OrderedDict = OrderedDict()
         self._cache_bytes = 0
         self._cache_max_bytes = CACHE_MB * 1024 * 1024
-        self._thumb_cache: OrderedDict = OrderedDict()
-        self._thumb_cache_bytes = 0
-        self._thumb_cache_max_bytes = THUMB_CACHE_MB * 1024 * 1024
         self._cache_lock = threading.RLock()
         self._prefetch_inflight: set[int] = set()
-        self._prefetch_executor = ThreadPoolExecutor(
-            max_workers=12, thread_name_prefix="tg7-prefetch"
-        )
-        # Grid state
+        self._prefetch_executor = ThreadPoolExecutor(max_workers=12)
         self._grid_page = None
         self._grid_rows = []
-        self._grid_cells = {}
         self._selected_local = None
-        # Log state
         self._log_entries: list[str] = []
         self._log_html = pn.pane.HTML(
             "",
-            width=self.app_width,
+            width=APP_WIDTH,
             margin=0,
             styles={
                 "font-family": FONT,
@@ -289,9 +230,7 @@ class AstronomalyApp(param.Parameterized):
             },
         )
         self._build_widgets()
-        # Initial sort by raw anomaly score
         self.controller.sort_ml_scores("score")
-        # Log pipeline summary
         self._log_pipeline_loaded()
 
     BTN_STYLE = [
@@ -321,24 +260,17 @@ class AstronomalyApp(param.Parameterized):
     }
 
     # Widget construction
+    def _button(self, name: str, width: int, on_click) -> pn.widgets.Button:
+        btn = pn.widgets.Button(
+            name=name, width=width, margin=0, stylesheets=self.BTN_STYLE
+        )
+        btn.on_click(on_click)
+        return btn
+
     def _build_widgets(self):
         """Construct all persistent Panel widgets."""
-
-        # Navigation buttons
-        self._btn_prev = pn.widgets.Button(
-            name="<",
-            width=60,
-            margin=0,
-            stylesheets=self.BTN_STYLE,
-        )
-        self._btn_next = pn.widgets.Button(
-            name=">",
-            width=60,
-            margin=0,
-            stylesheets=self.BTN_STYLE,
-        )
-        self._btn_prev.on_click(self._on_prev)
-        self._btn_next.on_click(self._on_next)
+        self._btn_prev = self._button("<", 60, lambda e: self._step(-1))
+        self._btn_next = self._button(">", 60, lambda e: self._step(1))
 
         # Search field — accepts index number or object ID
         self._search_input = pn.widgets.TextInput(
@@ -351,34 +283,15 @@ class AstronomalyApp(param.Parameterized):
         self._search_input.param.watch(self._on_search, "value")
 
         # View mode cycle; the label names the next mode ("context" needs the width)
-        self._btn_toggle = pn.widgets.Button(
-            name=self._next_mode[self.view_mode],
-            width=100,
-            margin=0,
-            stylesheets=self.BTN_STYLE,
+        self._btn_toggle = self._button(
+            self._next_mode[self.view_mode], 100, self._on_toggle
         )
-        self._btn_toggle.on_click(self._on_toggle)
-
         # Display stretch cycle; the label names the current stretch
-        self._btn_stretch = pn.widgets.Button(
-            name=self.stretch,
-            width=80,
-            margin=0,
-            stylesheets=self.BTN_STYLE,
-        )
-        self._btn_stretch.on_click(self._on_stretch)
+        self._btn_stretch = self._button(self.stretch, 80, self._on_stretch)
 
-        # Unlabelled-first toggle
         self._unlabelled_first = False
-        self._btn_unlabelled = pn.widgets.Button(
-            name="show all",
-            width=180,
-            margin=0,
-            stylesheets=self.BTN_STYLE,
-        )
-        self._btn_unlabelled.on_click(self._on_unlabelled_toggle)
+        self._btn_unlabelled = self._button("show all", 180, self._on_unlabelled_toggle)
 
-        # Label buttons (1–5)
         self._label_btns = []
         for i in range(1, 6):
             btn = pn.widgets.Button(
@@ -392,17 +305,8 @@ class AstronomalyApp(param.Parameterized):
             btn.on_click(self._make_label_cb(i))
             self._label_btns.append(btn)
 
-        self._label_col = pn.Column(
-            *self._label_btns,
-            align="start",
-            margin=0,
-            styles={"gap": "4px"},
-        )
-
-        # Sort state
         self._sort_col = "score"
 
-        # Metadata display
         _info_box_css = {
             **self.BOX_STYLE,
             "font-family": FONT,
@@ -416,17 +320,13 @@ class AstronomalyApp(param.Parameterized):
             styles=_info_box_css,
         )
 
-        # Features display
         self._features_html = pn.pane.HTML(
             "",
             margin=0,
             styles=_info_box_css,
         )
 
-    # ------------------------------------------------------------------ #
-    #  Log panel                                                           #
-    # ------------------------------------------------------------------ #
-
+    # Log panel
     _LOG_COLORS = {
         "info": "#2A2A2A",
         "success": "#2a7e2a",
@@ -451,21 +351,16 @@ class AstronomalyApp(param.Parameterized):
         )
 
     def _label_count(self) -> int:
-        """Return the number of objects with a human label applied."""
         scores = self.controller.anomaly_scores
         if "human_label" not in scores.columns:
             return 0
         return int((scores["human_label"] != -1).sum())
 
     def _log_pipeline_loaded(self) -> None:
-        """Log a summary of the loaded pipeline."""
-        n = self.max_id
-        dtype = self.data_type
-        cols = list(self.controller.get_active_learning_columns())
-        col_names = ", ".join(self.SORT_DISPLAY_NAMES.get(c, c) for c in cols)
+        names = self.controller.get_active_learning_columns().values()
         self._log(
-            f"pipeline loaded — {n} objects, data type: {dtype}, "
-            f"score columns: {col_names}"
+            f"pipeline loaded — {self.max_id} objects, data type: {self.data_type}, "
+            f"score columns: {', '.join(n.lower() for n in names)}"
         )
 
     def log_panel(self):
@@ -503,23 +398,15 @@ class AstronomalyApp(param.Parameterized):
             btn.button_type = "danger" if i == label else "default"
 
     # Sort helpers
-    SORT_DISPLAY_NAMES = {
-        "score": "raw anomaly score",
-        "trained_score": "active learning score",
-        "predicted_user_score": "predicted user score",
-        "acquisition": "acquisition",
-        "human_label": "human applied labels",
-    }
+    def _column_name(self, col: str) -> str:
+        if col == RANDOM_KEY:
+            return "random"
+        return self.controller.column_name_dict[col].lower()
 
     def _get_sort_options(self):
-        """Return only currently available sort options as {display_name: column_key}"""
-        cols = self.controller.get_active_learning_columns()
-        options = {}
-        for col_key in cols:
-            label = self.SORT_DISPLAY_NAMES.get(col_key, col_key)
-            options[label] = col_key
-        options["random"] = RANDOM_KEY
-        return options
+        """Return the available sort options as {display_name: column_key}."""
+        cols = list(self.controller.get_active_learning_columns()) + [RANDOM_KEY]
+        return {self._column_name(c): c for c in cols}
 
     def _reset_to_start(self):
         """Reset to index 0 and force a view rebuild."""
@@ -533,9 +420,7 @@ class AstronomalyApp(param.Parameterized):
         self._sort_col = col
         with self._cache_lock:
             self._image_cache.clear()
-            self._thumb_cache.clear()
             self._cache_bytes = 0
-            self._thumb_cache_bytes = 0
         self._grid_page = None
         if col == RANDOM_KEY:
             self.controller.randomise_ml_scores(self._unlabelled_first)
@@ -552,16 +437,10 @@ class AstronomalyApp(param.Parameterized):
         self._reset_to_start()
 
     def _on_sort_change(self, event):
-        """Handle sort dropdown selection change."""
-        col = event.new
-        display_name = (
-            "random" if col == RANDOM_KEY else self.SORT_DISPLAY_NAMES.get(col, col)
-        )
-        self._log(f"sorted by {display_name}")
-        self._apply_sort(col)
+        self._log(f"sorted by {self._column_name(event.new)}")
+        self._apply_sort(event.new)
 
     def _on_unlabelled_toggle(self, event):
-        """Toggle unlabelled-first sorting."""
         self._unlabelled_first = not self._unlabelled_first
         self._btn_unlabelled.name = (
             "unlabelled first" if self._unlabelled_first else "show all"
@@ -569,45 +448,24 @@ class AstronomalyApp(param.Parameterized):
         self._apply_sort(self._sort_col)
 
     def _on_retrain(self, event):
-        """Run active learning and update sort."""
         n_labels = self._label_count()
-        # Capture pre-retrain top-10 scores for comparison
-        scores_before = self.controller.anomaly_scores["score"].values.copy()
-        top10_before = np.sort(scores_before)[-10:]
-
-        self._log("retraining active learning...", level="info")
+        self._log("retraining active learning...")
         t0 = time.time()
         result = self.controller.run_active_learning()
-        elapsed = time.time() - t0
-
-        if result.get("status") == "success":
-            sort_col = result.get("column_to_sort_by", "score")
-
-            new_col = (
-                sort_col
-                if sort_col in self.controller.anomaly_scores.columns
-                else "score"
-            )
-            scores_after = self.controller.anomaly_scores[new_col].values
-            top10_after = np.sort(scores_after)[-10:]
+        if result["status"] == "success":
+            sort_col = result["column_to_sort_by"]
             self._log(
-                f"retrain complete — {n_labels} labels used, "
-                f"{elapsed:.1f}s, sorted by {self.SORT_DISPLAY_NAMES.get(sort_col, sort_col)}, "
-                f"top-10 mean: {top10_before.mean():.3f} → {top10_after.mean():.3f}",
+                f"retrain complete — {n_labels} labels used, {time.time() - t0:.1f}s, "
+                f"sorted by {self._column_name(sort_col)}",
                 level="success",
             )
             self._apply_sort(sort_col)
         else:
-            self._log(
-                "retrain failed — no labels have been applied",
-                level="error",
-            )
+            self._log("retrain failed — no labels have been applied", level="error")
 
     def _on_delete_labels(self, event):
-        """Delete all labels immediately."""
         count = self._label_count()
         self.controller.delete_labels()
-        self._sort_col = "score"
         self._apply_sort("score")
         if count > 0:
             self._log(
@@ -620,13 +478,7 @@ class AstronomalyApp(param.Parameterized):
     _CHAR_PX = 7.8  # approximate width of one character at 14px monospace
 
     def _format_kv_html(self, data_dict, title, columns=1):
-        """Format a dict as a boxed HTML key-value block.
-
-        Parameters
-        ----------
-        columns : int
-            Number of key-value columns to display side by side.
-        """
+        """Format a dict as an HTML key-value table, `columns` pairs per row."""
         if not data_dict:
             return ""
         items = list(data_dict.items())
@@ -667,11 +519,7 @@ class AstronomalyApp(param.Parameterized):
             )
 
     def _choose_feature_columns(self, features: dict, available_width: int) -> int:
-        """Fit as many kv-columns as possible into available_width.
-
-        Estimates the pixel width of a single column from the longest
-        key and value strings plus padding.
-        """
+        """Fit as many key-value columns as possible into available_width."""
         if not features:
             return 1
         pad_px = 24  # padding between key, value, and next column
@@ -682,7 +530,6 @@ class AstronomalyApp(param.Parameterized):
         return n_cols
 
     def _update_right_panel(self):
-        """Update metadata and features for the current object."""
         obj_id = self._get_object_id(self.current_index)
         metadata = self.controller.get_metadata(obj_id)
         features = self.controller.get_features(obj_id)
@@ -693,7 +540,6 @@ class AstronomalyApp(param.Parameterized):
         )
 
     def _build_right_panel(self):
-        """Build the right-side column with info panels."""
         self._update_right_panel()
         return pn.Column(
             self._metadata_html,
@@ -704,65 +550,35 @@ class AstronomalyApp(param.Parameterized):
         )
 
     def _build_controls_row(self):
-        """Build the persistent sort/retrain/delete controls row.
-
-        Called once from view(); the row is never reparented.
-        """
-
-        def _fixed_btn(name, width):
-            ss = [
-                self.BTN_STYLE[0] + f" .bk-btn {{ max-width: {width}px !important;"
-                "  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}"
-            ]
-            return pn.widgets.Button(
-                name=name,
-                width=width,
-                margin=0,
-                stylesheets=ss,
-            )
-
-        sort_options = self._get_sort_options()
-        available_values = list(sort_options.values())
-        sort_value = self._sort_col if self._sort_col in available_values else "score"
         self._sort_select = pn.widgets.Select(
             name="",
-            options=sort_options,
-            value=sort_value,
+            options=self._get_sort_options(),
+            value=self._sort_col,
             width=210,
             height=36,
             margin=0,
             stylesheets=[self.INPUT_STYLE[0] + " label { display: none !important; }"],
         )
         self._sort_select.param.watch(self._on_sort_change, "value")
-        btn_retrain = _fixed_btn("retrain", 100)
-        btn_delete = _fixed_btn("delete labels", 140)
-        btn_retrain.on_click(self._on_retrain)
-        btn_delete.on_click(self._on_delete_labels)
         return pn.Row(
             self._sort_select,
-            btn_retrain,
-            btn_delete,
+            self._button("retrain", 100, self._on_retrain),
+            self._button("delete labels", 140, self._on_delete_labels),
             margin=0,
             styles={"gap": "4px"},
         )
 
     # Navigation callbacks
-    def _on_prev(self, event):
-        """Step backward — by one object in single mode, by one page in grid mode."""
+    def _step(self, direction: int):
+        """Move by one object, or by one page in grid mode."""
         step = GRID_PAGE_SIZE if self.view_mode == MODE_GRID else 1
-        self.current_index = (self.current_index - step) % self.max_id
-
-    def _on_next(self, event):
-        """Step forward — by one object in single mode, by one page in grid mode."""
-        step = GRID_PAGE_SIZE if self.view_mode == MODE_GRID else 1
-        self.current_index = (self.current_index + step) % self.max_id
+        self.current_index = (self.current_index + direction * step) % self.max_id
 
     def _on_search(self, event):
         """Jump to index (1-based) if numeric, or search by object ID"""
-        query = event.new.strip() if event.new else ""
+        query = event.new.strip()
         if not query:
             return
-        # Try as 1-based index first
         try:
             val = int(query)
             if 1 <= val <= self.max_id:
@@ -771,7 +587,6 @@ class AstronomalyApp(param.Parameterized):
                 return
         except ValueError:
             pass
-        # Try as object ID
         idx = self.controller.get_index_from_original_id(query)
         if idx >= 0:
             self.current_index = idx
@@ -802,7 +617,7 @@ class AstronomalyApp(param.Parameterized):
     def _get_object_id(self, index: int) -> str:
         return str(self.controller.get_original_id_from_index(index))
 
-    def _cached(self, key: tuple, fetch: Callable[[], io.BytesIO]) -> io.BytesIO:
+    def _cached(self, key: tuple, fetch: Callable[[], object]) -> object:
         """Return fetch() through the LRU image cache under key.
 
         Foreground fetches block on a cache miss. Background prefetch threads
@@ -826,11 +641,11 @@ class AstronomalyApp(param.Parameterized):
                     self._cache_bytes -= sys.getsizeof(evicted)
             return self._image_cache[key]
 
-    def _get_display_data(self, index: int):
+    def _get_display_data(self, index: int, stretch: str):
         """Return the display cutout for index, cached per stretch."""
-        kwargs = {"stretch": self.stretch} if self._has_fits else {}
+        kwargs = {"stretch": stretch} if self._has_fits else {}
         return self._cached(
-            (MODE_SINGLE, kwargs.get("stretch"), index),
+            (MODE_SINGLE, stretch, index),
             lambda: self.controller.get_display_data(
                 self._get_object_id(index), **kwargs
             ),
@@ -846,51 +661,28 @@ class AstronomalyApp(param.Parameterized):
             ),
         )
 
-    def _get_cell_data(self, index: int, thumb_size: int):
-        """Return cell-display data for the given index.
-
-        For image data, returns PNG bytes resized to thumb_size (Lanczos),
-        cached in a separate LRU keyed by (stretch, index, thumb_size).
-
-        For non-image data types, returns the full structured payload from
-        _get_display_data unchanged.
-        """
+    def _get_cell_data(self, index: int):
+        """Return the grid-cell payload for index: for images a Lanczos
+        thumbnail cached per stretch, otherwise the full display payload."""
+        stretch = self.stretch
         if self.data_type != "image":
-            return self._get_display_data(index)
+            return self._get_display_data(index, stretch)
 
-        cache_key = (self.stretch, index, thumb_size)
-        with self._cache_lock:
-            if cache_key in self._thumb_cache:
-                self._thumb_cache.move_to_end(cache_key)
-                return self._thumb_cache[cache_key]
-        full_data = self._get_display_data(index)
-        raw = full_data.getvalue()
-        img = Image.open(io.BytesIO(raw))
-        img.thumbnail((thumb_size, thumb_size), Image.LANCZOS)
-        buf = io.BytesIO()
-        img.save(buf, format="PNG", optimize=True)
-        thumb_bytes = buf.getvalue()
-        with self._cache_lock:
-            self._thumb_cache[cache_key] = thumb_bytes
-            self._thumb_cache_bytes += sys.getsizeof(thumb_bytes)
-            while (
-                self._thumb_cache_bytes > self._thumb_cache_max_bytes
-                and len(self._thumb_cache) > 1
-            ):
-                _, evicted = self._thumb_cache.popitem(last=False)
-                self._thumb_cache_bytes -= sys.getsizeof(evicted)
-            return thumb_bytes
+        def thumbnail():
+            full = self._get_display_data(index, stretch).getvalue()
+            img = Image.open(io.BytesIO(full))
+            size = self._grid_thumb_size()
+            img.thumbnail((size, size), Image.LANCZOS)
+            buf = io.BytesIO()
+            img.save(buf, format="PNG", optimize=True)
+            return buf.getvalue()
 
-    def _get_display_pane(self, index: int):
-        data = self._get_display_data(index)
-        return make_display_pane(
-            data, self.data_type, width=self.image_size, height=self.image_size
-        )
+        return self._cached((MODE_GRID, stretch, index), thumbnail)
 
     def _make_cell(self, obj_pos: int, thumb: int, is_selected: bool):
         """Build a single grid cell with an invisible button overlaid."""
-        data = self._get_cell_data(obj_pos, thumb)
-        img = make_display_pane(data, self.data_type, width=thumb, height=thumb)
+        data = self._get_cell_data(obj_pos)
+        img = make_display_pane(data, self.data_type, thumb)
         if is_selected:
             img.styles = {"outline": "3px solid #CC0000", "outline-offset": "-3px"}
 
@@ -914,7 +706,7 @@ class AstronomalyApp(param.Parameterized):
         )
         btn.on_click(cb)
 
-        cell = pn.Column(
+        return pn.Column(
             img,
             btn,
             margin=0,
@@ -922,102 +714,63 @@ class AstronomalyApp(param.Parameterized):
             height=thumb,
             styles={"position": "relative"},
         )
-        return cell
 
     # View builders — return only the inner content; surrounding structure
     # is built once in view() and never reparented.
     def _build_single_content(self):
-        """Return the image pane for single mode."""
-        return self._get_display_pane(self.current_index)
+        return make_display_pane(
+            self._get_display_data(self.current_index, self.stretch),
+            self.data_type,
+            IMAGE_SIZE,
+        )
 
     def _build_context_content(self):
-        """Return the context-field pane for context mode."""
         return make_display_pane(
-            self._get_context_data(self.current_index),
-            "image",
-            width=self.image_size,
-            height=self.image_size,
+            self._get_context_data(self.current_index), "image", IMAGE_SIZE
         )
 
     def _build_grid_content(self):
-        """Return the grid Column.
-
-        Stores row/cell references for partial updates. Each cell contains
-        its own invisible click button overlaid on the thumbnail.
-        """
+        """Return the grid Column, keeping its rows for _grid_nav."""
         thumb = self._grid_thumb_size()
         start = self._page_start()
         self._grid_page = self._current_page()
         self._grid_rows = []
-        self._grid_cells = {}
         self._selected_local = self.current_index - start
 
-        rows = []
         for row in range(GRID_SIZE):
             cells = []
             for col in range(GRID_SIZE):
                 obj_pos = start + row * GRID_SIZE + col
-                local_i = row * GRID_SIZE + col
 
                 if obj_pos >= self.max_id:
                     cells.append(pn.pane.Str("", width=thumb, height=thumb))
                     continue
 
                 is_selected = obj_pos == self.current_index
-                cell = self._make_cell(obj_pos, thumb, is_selected)
-                self._grid_cells[local_i] = (cell, obj_pos)
-                cells.append(cell)
+                cells.append(self._make_cell(obj_pos, thumb, is_selected))
 
-            row_widget = pn.Row(
-                *cells,
-                margin=0,
-                styles={"gap": f"{GRID_GAP}px"},
+            self._grid_rows.append(
+                pn.Row(*cells, margin=0, styles={"gap": f"{GRID_GAP}px"})
             )
-            self._grid_rows.append(row_widget)
-            rows.append(row_widget)
 
         return pn.Column(
-            *rows,
+            *self._grid_rows,
             margin=0,
-            width=self.image_size,
-            height=self.image_size,
+            width=IMAGE_SIZE,
+            height=IMAGE_SIZE,
             styles={"gap": f"{GRID_GAP}px"},
         )
 
     def _grid_nav(self):
-        """Partial update: replace the two changed cells in their rows.
-
-        Falls back to a full rebuild on a page turn.
-        """
-        if self._grid_page != self._current_page():
-            self._content.objects = [self._build_grid_content()]
-            return
-
+        """Partial update within a page: replace the two changed cells."""
         thumb = self._grid_thumb_size()
         start = self._page_start()
         new_local = self.current_index - start
-        old_local = self._selected_local
-
-        # Rebuild old cell without selection
-        old_obj_pos = self._grid_cells[old_local][1]
-        new_old_cell = self._make_cell(old_obj_pos, thumb, False)
-        old_row, old_col = divmod(old_local, GRID_SIZE)
-        row_widget = self._grid_rows[old_row]
-        objs = list(row_widget.objects)
-        objs[old_col] = new_old_cell
-        row_widget.objects = objs
-        self._grid_cells[old_local] = (new_old_cell, old_obj_pos)
-
-        # Rebuild new cell with selection
-        new_obj_pos = start + new_local
-        new_cell = self._make_cell(new_obj_pos, thumb, True)
-        new_row, new_col = divmod(new_local, GRID_SIZE)
-        row_widget = self._grid_rows[new_row]
-        objs = list(row_widget.objects)
-        objs[new_col] = new_cell
-        row_widget.objects = objs
-        self._grid_cells[new_local] = (new_cell, new_obj_pos)
-
+        for local, selected in ((self._selected_local, False), (new_local, True)):
+            row, col = divmod(local, GRID_SIZE)
+            objs = list(self._grid_rows[row].objects)
+            objs[col] = self._make_cell(start + local, thumb, selected)
+            self._grid_rows[row].objects = objs
         self._selected_local = new_local
 
     # Prefetching
@@ -1025,9 +778,8 @@ class AstronomalyApp(param.Parameterized):
     PREFETCH_INFLIGHT_CAP = 100
 
     def _grid_thumb_size(self) -> int:
-        """Return the per-cell pixel size used in the grid view."""
         total_gap = GRID_GAP * (GRID_SIZE - 1)
-        return (self.image_size - total_gap) // GRID_SIZE
+        return (IMAGE_SIZE - total_gap) // GRID_SIZE
 
     def _prefetch(self) -> None:
         """Submit nearby fetches to the background executor.
@@ -1082,9 +834,9 @@ class AstronomalyApp(param.Parameterized):
             if self.view_mode == MODE_CONTEXT:
                 self._get_context_data(idx)
             else:
-                self._get_display_data(idx)
+                self._get_display_data(idx, self.stretch)
                 if self.data_type == "image":
-                    self._get_cell_data(idx, self._grid_thumb_size())
+                    self._get_cell_data(idx)
         finally:
             with self._cache_lock:
                 self._prefetch_inflight.discard(idx)
@@ -1130,12 +882,8 @@ class AstronomalyApp(param.Parameterized):
         current grid page is warm before the first toggle.
         """
         self._content = pn.Column(self._build_single_content())
-        self._info_id = pn.pane.HTML(
-            f"{self._get_object_id(self.current_index)}"
-            f" | {self.current_index + 1} / {self.max_id}",
-            margin=(4, 0, 0, 0),
-            styles=self.INFO_STYLE,
-        )
+        self._info_id = pn.pane.HTML("", margin=(4, 0, 0, 0), styles=self.INFO_STYLE)
+        self._update_info_id()
         image_box = pn.Column(
             self._content,
             self._info_id,
@@ -1152,15 +900,10 @@ class AstronomalyApp(param.Parameterized):
             nav_widgets.append(self._btn_stretch)
         nav_row = pn.Row(*nav_widgets, margin=0, styles={"gap": "4px"})
         controls_row = self._build_controls_row()
-        unlabelled_row = pn.Row(
-            self._btn_unlabelled,
-            margin=0,
-            styles={"gap": "4px"},
-        )
         controls_box = pn.Column(
             nav_row,
             controls_row,
-            unlabelled_row,
+            self._btn_unlabelled,
             margin=0,
             styles={**self.BOX_STYLE, "gap": "4px"},
         )
@@ -1171,12 +914,14 @@ class AstronomalyApp(param.Parameterized):
             styles={"gap": f"{self.BOX_GAP}px"},
         )
         label_box = pn.Column(
-            self._label_col,
+            pn.Column(
+                *self._label_btns, align="start", margin=0, styles={"gap": "4px"}
+            ),
             margin=0,
             styles=self.BOX_STYLE,
         )
         self._update_label_highlight()
-        self._right_panel = self._build_right_panel()
+        right_panel = self._build_right_panel()
         self.param.watch(lambda e: self._update_view(), ["current_index", "view_mode"])
         self.param.watch(self._on_stretch_change, "stretch")
         self._prefetch()
@@ -1187,26 +932,16 @@ class AstronomalyApp(param.Parameterized):
                 margin=0,
                 styles={"gap": f"{self.BOX_GAP}px"},
             ),
-            self._right_panel,
+            right_panel,
             align="start",
-            width=self.app_width,
+            width=APP_WIDTH,
             styles={"margin": "0"},
         )
 
-    # ------------------------------------------------------------------ #
-    #  Visualisation panel — separate cell output                          #
-    # ------------------------------------------------------------------ #
-
+    # Visualisation panel — separate cell output
     def _get_vis_dataframe(self, color_col: str):
-        """Build a DataFrame with x, y, color, id for the scatter plot.
-
-        Works directly from controller.visualisation and anomaly_scores
-        rather than the JSON-serialised get_visualisation_data().
-        """
-        vis = self.controller.visualisation
-        if vis is None or vis.empty or vis.shape[1] < 2:
-            return None
-        df = vis.iloc[:, :2].copy()
+        """Build a DataFrame with x, y, color, id for the scatter plot."""
+        df = self.controller.visualisation.iloc[:, :2].copy()
         df.columns = ["x", "y"]
         df["id"] = df.index.astype(str)
 
@@ -1223,68 +958,39 @@ class AstronomalyApp(param.Parameterized):
             df["color"] = 0.5
         return df
 
-    def _build_vis_points(self, df):
-        """Build an hv.Points element from the visualisation DataFrame."""
-        import holoviews as hv
-
-        return hv.Points(df, kdims=["x", "y"], vdims=["color", "id"])
-
-    def _vis_plot_opts(self, width: int, height: int):
-        """Return the standard opts dict for the visualisation scatter."""
-        return dict(
-            color="color",
-            cmap=VIS_PALETTE,
-            clim=(0, 5),
-            colorbar=True,
-            size=5,
-            alpha=0.7,
-            width=width,
-            height=height,
-            tools=["tap"],
-            active_tools=["tap"],
-            toolbar="above",
-            xlabel="",
-            ylabel="",
-            fontscale=0.9,
-        )
-
-    def visualisation(self, start: int = 0, end: int | None = None):
+    def visualisation(self):
         """Build and return the visualisation panel for a separate notebook cell.
 
         Returns a Panel layout with a scatter plot (left) and a clicked-object
         display area (right). Clicking a point in the scatter shows that
-        object's data, ID, and score.  Uses Selection1D stream + DynamicMap
-        for reliable click handling in JupyterLab.
-
-        Parameters
-        ----------
-        start : int
-            Positional index of the first row to render (0-based).
-        end : int or None
-            Positional index after the last row to render. None means
-            all rows from start to the end. The slice is positional in
-            the visualisation DataFrame, which is in the order produced by
-            UMAP_Plot.
+        object's data, ID, and score.
         """
         import holoviews as hv
         from holoviews import streams
 
         hv.extension("bokeh", logo=False)
 
+        def points(df):
+            return hv.Points(df, kdims=["x", "y"], vdims=["color", "id"]).opts(
+                color="color",
+                cmap=VIS_PALETTE,
+                clim=(0, 5),
+                colorbar=True,
+                size=5,
+                alpha=0.7,
+                width=IMAGE_SIZE,
+                height=IMAGE_SIZE,
+                tools=["tap"],
+                active_tools=["tap"],
+                toolbar="above",
+                xlabel="",
+                ylabel="",
+                fontscale=0.9,
+            )
+
         color_col = "score"
         df = self._get_vis_dataframe(color_col)
-        if df is None:
-            return pn.pane.HTML(
-                "<p>No visualisation data available. Run the pipeline first.</p>"
-            )
-        df = df.iloc[start:end]
-
-        vis_w = self.image_size
-        vis_h = vis_w
-        detail_w = self._right_panel_width
-
-        points = self._build_vis_points(df)
-        styled_points = points.opts(**self._vis_plot_opts(vis_w, vis_h))
+        styled_points = points(df)
 
         sel_stream = streams.Selection1D(source=styled_points)
 
@@ -1294,11 +1000,11 @@ class AstronomalyApp(param.Parameterized):
             margin=(2, 0, 0, 0),
             styles=self.INFO_STYLE,
         )
-        detail_image = pn.Column(width=self.image_size, height=0)
+        detail_image = pn.Column(width=IMAGE_SIZE, height=0)
         detail_col = pn.Column(
             detail_image,
             detail_info,
-            width=detail_w,
+            width=self._right_panel_width,
             margin=(0, 0, 0, self.BOX_GAP),
         )
 
@@ -1308,25 +1014,17 @@ class AstronomalyApp(param.Parameterized):
             if not index:
                 return hv.Points([], kdims=["x", "y"])
 
-            i = index[0]
-            if i >= len(df):
-                return hv.Points([], kdims=["x", "y"])
-
-            row = df.iloc[i]
+            row = df.iloc[index[0]]
             obj_id = str(row["id"])
 
-            display_data = self.controller.get_display_data(obj_id)
             pane = make_display_pane(
-                display_data,
-                self.data_type,
-                width=self.image_size,
-                height=self.image_size,
+                self.controller.get_display_data(obj_id), self.data_type, IMAGE_SIZE
             )
             score_val = float(self.controller.anomaly_scores.loc[obj_id, "score"])
             detail_info.object = f"{obj_id} | score: {score_val:.3f}"
             detail_info.visible = True
             detail_image.objects = [pane]
-            detail_image.height = self.image_size
+            detail_image.height = IMAGE_SIZE
 
             return hv.Points([(row["x"], row["y"])], kdims=["x", "y"]).opts(
                 color="none",
@@ -1340,11 +1038,10 @@ class AstronomalyApp(param.Parameterized):
         overlay = styled_points * highlight
         plot_pane = pn.pane.HoloViews(overlay, sizing_mode="fixed")
 
-        # Color-by dropdown
-        col_options = {}
-        for col_key, display_name in self.controller.column_name_dict.items():
-            if col_key in self.controller.anomaly_scores.columns:
-                col_options[display_name] = col_key
+        col_options = {
+            self._column_name(c): c
+            for c in self.controller.get_active_learning_columns()
+        }
 
         color_select = pn.widgets.Select(
             name="",
@@ -1356,9 +1053,8 @@ class AstronomalyApp(param.Parameterized):
 
         def on_color_change(event):
             nonlocal df
-            df = self._get_vis_dataframe(event.new).iloc[start:end]
-            new_points = self._build_vis_points(df)
-            new_styled = new_points.opts(**self._vis_plot_opts(vis_w, vis_h))
+            df = self._get_vis_dataframe(event.new)
+            new_styled = points(df)
             sel_stream.source = new_styled
             new_highlight = hv.DynamicMap(on_select, streams=[sel_stream])
             plot_pane.object = new_styled * new_highlight
@@ -1368,13 +1064,13 @@ class AstronomalyApp(param.Parameterized):
         left_col = pn.Column(
             plot_pane,
             pn.Row(color_select, align="center", margin=(4, 0)),
-            width=vis_w,
+            width=IMAGE_SIZE,
         )
 
         return pn.Row(
             left_col,
             detail_col,
             align="start",
-            width=self.app_width,
+            width=APP_WIDTH,
             styles={"margin": "0"},
         )

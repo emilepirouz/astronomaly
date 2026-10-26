@@ -15,13 +15,12 @@ catalogue_file = os.path.join(
     os.getcwd(), 'notebooks', 'data', 'protege_catalogue.csv')
 
 byol_parquet = os.path.expanduser(
-    '~/workspace/astronomaly_output/mgcls_byol_ms3/BYOL_Features.parquet')
+    '~/workspace/astronomaly_output/mgcls_byol_ms3_r3/BYOL_Features.parquet')
 
 output_dir = os.path.expanduser(
     '~/workspace/astronomaly_output/mgcls_frontend_ms3/')
 
-if not os.path.exists(output_dir):
-    os.makedirs(output_dir)
+os.makedirs(output_dir, exist_ok=True)
 
 display_transform_function = [image_preprocessing.image_transform_scale]
 
@@ -29,11 +28,7 @@ force_rerun = False
 
 
 def run_pipeline():
-    """
-    Entry point called by the frontend. Returns the pipeline products as a
-    dictionary; 'anomaly_scores' must carry a 'score' column, and
-    'visualisation' is a two-column embedding for the plot.
-    """
+    """Entry point called by the frontend's Controller."""
 
     catalogue = pd.read_csv(catalogue_file).rename(
         columns={'obj_size_pixels': 'obj_size'})
@@ -53,11 +48,8 @@ def run_pipeline():
         window_size=128,
         adaptive_sizing=True,
         min_window_size=0,
-        plot_square=False,
         display_transform_function=display_transform_function,
         display_image_size=424,
-        display_interpolation=None,
-        context_factor=5,
         suppress_printing=True,
         output_dir=output_dir,
         catalogue=catalogue)
@@ -78,16 +70,14 @@ def run_pipeline():
 
     try:
         # Restore labels the frontend persisted in earlier sessions
-        if 'human_label' not in anomalies.columns:
-            df = pd.read_csv(
-                os.path.join(output_dir, 'ml_scores.csv'),
-                index_col=0,
-                dtype={'human_label': 'int'})
-            df.index = df.index.astype('str')
-
-            if len(anomalies) == len(df):
-                anomalies = pd.concat(
-                    (anomalies, df['human_label']), axis=1, join='inner')
+        df = pd.read_csv(
+            os.path.join(output_dir, 'ml_scores.csv'),
+            index_col=0,
+            dtype={'human_label': 'int'})
+        df.index = df.index.astype('str')
+        if len(anomalies) == len(df):
+            anomalies = pd.concat(
+                (anomalies, df['human_label']), axis=1, join='inner')
     except FileNotFoundError:
         pass
 

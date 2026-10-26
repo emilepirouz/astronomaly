@@ -18,7 +18,7 @@ class Controller:
         Parameters
         ----------
         pipeline_file : str
-            The script to run Astronomaly (see the "scripts" folder for
+            The script to run Astronomaly (see the "scripts" folder for 
             examples)
         """
 
@@ -29,14 +29,14 @@ class Controller:
         self.module_name = None
         self.active_learning = None
         self.current_index = 0  # Index in the anomalies list
-        # A dictionary to be used by the frontend for column names when
+        # A dictionary to be used by the frontend for column names when 
         # colouring the visualisation plot
         self.column_name_dict = {
-            "score": "Raw anomaly score",
-            "trained_score": "Active learning score",
-            "predicted_user_score": "Predicted user score",
-            "acquisition": "Acquisition",
-            "human_label": "Human applied labels",
+            'score': 'Raw anomaly score',
+            'trained_score': 'Active learning score',
+            'predicted_user_score': 'Predicted user score',
+            'acquisition': 'Acquisition',
+            'human_label': 'Human applied labels'
         }
 
         self.set_pipeline_script(pipeline_file)
@@ -47,19 +47,19 @@ class Controller:
         are reflected.
         """
         pipeline_script = importlib.import_module(self.module_name)
-        print("Running pipeline from", self.module_name + ".py")
+        print('Running pipeline from', self.module_name + '.py')
         pipeline_dict = pipeline_script.run_pipeline()
 
         # ***** Add some try catches here
 
-        self.dataset = pipeline_dict["dataset"]
-        self.features = pipeline_dict["features"]
-        self.anomaly_scores = pipeline_dict["anomaly_scores"]
-        self.initial_scores = self.anomaly_scores["score"].copy()
-        if "visualisation" in list(pipeline_dict.keys()):
-            self.visualisation = pipeline_dict["visualisation"]
-        if "active_learning" in list(pipeline_dict.keys()):
-            self.active_learning = pipeline_dict["active_learning"]
+        self.dataset = pipeline_dict['dataset']
+        self.features = pipeline_dict['features']
+        self.anomaly_scores = pipeline_dict['anomaly_scores']
+        self.initial_scores = self.anomaly_scores['score'].copy()
+        if 'visualisation' in list(pipeline_dict.keys()):
+            self.visualisation = pipeline_dict['visualisation']
+        if 'active_learning' in list(pipeline_dict.keys()):
+            self.active_learning = pipeline_dict['active_learning']
 
     def get_data_type(self):
         return self.dataset.data_type
@@ -75,8 +75,8 @@ class Controller:
         """
 
         module_name = pipeline_file.split(os.path.sep)[-1]
-        pth = pipeline_file.replace(module_name, "")
-        module_name = module_name.split(".")[0]
+        pth = pipeline_file.replace(module_name, '')
+        module_name = module_name.split('.')[0]
 
         self.module_name = module_name
         sys.path.append(pth)  # Allows importing the module from anywhere
@@ -93,10 +93,8 @@ class Controller:
 
     def get_context_data(self, idx, stretch=None):
         """
-        The field around an object with its window outlined; FITS image
-        datasets only.
+        Calls the underlying Dataset's get_context_data (FITS images only).
         """
-
         return self.dataset.get_context_data(idx, stretch=stretch)
 
     def get_features(self, idx):
@@ -104,12 +102,11 @@ class Controller:
         Returns the features of instance given by index idx.
         """
         try:
-            out_dict = dict(
-                zip(self.features.columns.astype("str"), self.features.loc[idx].values)
-            )
+            out_dict = dict(zip(self.features.columns.astype('str'), 
+                                self.features.loc[idx].values))
             for key in list(out_dict.keys()):
                 try:
-                    formatted_val = "%.3g" % out_dict[key]
+                    formatted_val = '%.3g' % out_dict[key]
                     out_dict[key] = formatted_val
                 except TypeError:  # Probably a string already
                     pass
@@ -131,55 +128,51 @@ class Controller:
         """
 
         ml_df = self.anomaly_scores
-        if "human_label" not in ml_df.columns:
-            ml_df["human_label"] = [-1] * len(ml_df)
-        ml_df.loc[idx, "human_label"] = label
-        ml_df = ml_df.astype({"human_label": "int"})
+        if 'human_label' not in ml_df.columns:
+            ml_df['human_label'] = [-1] * len(ml_df)
+        ml_df.loc[idx, 'human_label'] = label
+        ml_df = ml_df.astype({'human_label': 'int'})
 
         self.active_learning.save(
-            ml_df,
-            os.path.join(self.active_learning.output_dir, "ml_scores.csv"),
-            file_format="csv",
-        )
+            ml_df, os.path.join(self.active_learning.output_dir, 
+                                'ml_scores.csv'), file_format='csv')
 
     def run_active_learning(self):
         """
         Runs the selected active learning algorithm.
         """
 
-        has_no_labels = "human_label" not in self.anomaly_scores.columns
-        labels_unset = np.sum(self.anomaly_scores["human_label"] != -1) == 0
+        has_no_labels = 'human_label' not in self.anomaly_scores.columns
+        labels_unset = has_no_labels or \
+            np.sum(self.anomaly_scores['human_label'] != -1) == 0
         if has_no_labels or labels_unset:
-            print(
-                "Active learning requested but no training labels " "have been applied."
-            )
-            return {"status": "failed"}
+            print("Active learning requested but no training labels "
+                  "have been applied.")
+            return {"status":"failed"}
         else:
             pipeline_active_learning = self.active_learning
-            features_with_labels = pipeline_active_learning.combine_data_frames(
-                self.features, self.anomaly_scores
-            )
+            features_with_labels = \
+                pipeline_active_learning.combine_data_frames(
+                    self.features, self.anomaly_scores)
             active_output = pipeline_active_learning.run(features_with_labels)
 
             # This is safer than pd.combine which always makes new columns
             for col in active_output.columns:
-                self.anomaly_scores[col] = active_output.loc[
-                    self.anomaly_scores.index, col
-                ]
+                self.anomaly_scores[col] = \
+                    active_output.loc[self.anomaly_scores.index, col]
             sort_by = pipeline_active_learning.column_to_sort_by
             unlab = pipeline_active_learning.show_unlabelled_first
             return {
                 "status": "success",
                 "column_to_sort_by": sort_by,
-                "show_unlabelled_first": unlab,
-            }
+                "show_unlabelled_first": unlab}
 
     def check_if_fits_file(self):
         """
-        Runs a quick check to see if we're working with fits data to decide
+        Runs a quick check to see if we're working with fits data to decide 
         whether or not to display the "open with local viewer" button
         """
-        if "original_image" in self.dataset.metadata:
+        if 'original_image' in self.dataset.metadata:
             return True
         else:
             return False
@@ -187,33 +180,29 @@ class Controller:
     def open_local_fits_viewer(self, idx):
         idx = str(idx)
         metadata = self.dataset.metadata
-        original_image = metadata.loc[idx, "original_image"]
+        original_image = metadata.loc[idx, 'original_image']
         filename = self.dataset.images[original_image].filenames[0]
         # what if this is a multiband image with multiple files?
-        x = metadata.loc[idx, "x"]
-        y = metadata.loc[idx, "y"]
-        cmd = f"ds9 {filename} -zscale -pan to {x} {y} physical"
-        subprocess.Popen(cmd, cwd=os.getcwd(), shell=True)
+        x = metadata.loc[idx, 'x']
+        y = metadata.loc[idx, 'y']
+        cmd = f'ds9 {filename} -zscale -pan to {x} {y} physical'
+        subprocess.Popen(cmd, 
+                         cwd=os.getcwd(), 
+                         shell=True)
 
     def delete_labels(self):
         """
-        Resets the human-in-the-loop state. Drops the human_label column and
-        every column derived from it (trained_score, predicted_user_score,
-        acquisition), restores the pre-human 'score' column, and removes the
-        persisted ml_scores.csv.
+        Deletes every label, the scores trained on them and the saved
+        ml_scores.csv, restoring the scores the session started with.
         """
-        derived_cols = [
-            "human_label",
-            "trained_score",
-            "predicted_user_score",
-            "acquisition",
-        ]
-        drop_cols = [c for c in derived_cols if c in self.anomaly_scores.columns]
-        if drop_cols:
-            self.anomaly_scores.drop(columns=drop_cols, inplace=True)
-        self.anomaly_scores["score"] = self.initial_scores
+        self.anomaly_scores.drop(
+            columns=['human_label', 'trained_score', 'predicted_user_score',
+                     'acquisition'],
+            errors='ignore', inplace=True)
+        self.anomaly_scores['score'] = self.initial_scores
         if self.active_learning is not None:
-            csv_path = os.path.join(self.active_learning.output_dir, "ml_scores.csv")
+            csv_path = os.path.join(self.active_learning.output_dir,
+                                    'ml_scores.csv')
             if os.path.exists(csv_path):
                 os.remove(csv_path)
 
@@ -228,7 +217,7 @@ class Controller:
                 out_dict[col] = self.column_name_dict[col]
         return out_dict
 
-    def get_visualisation_data(self, color_by_column=""):
+    def get_visualisation_data(self, color_by_column=''):
         """
         Returns the data for the visualisation plot in the correct json format.
 
@@ -248,31 +237,28 @@ class Controller:
         """
         clst = self.visualisation
         if clst is not None:
-            if color_by_column == "":
+            if color_by_column == '':
                 # Column would have already been checked by frontend
                 cols = [0.5] * len(clst)
-                clst["color"] = cols
+                clst['color'] = cols
             else:
-                cols = self.anomaly_scores.loc[clst.index, color_by_column]
+                cols = self.anomaly_scores.loc[clst.index, 
+                                               color_by_column]
                 # The acquisition score is a bit arbitrary so we normalise it
                 # for easy visualisation
-                if color_by_column == "acquisition":
+                if color_by_column == 'acquisition':
                     cols = (cols - cols.min()) / (cols.max() - cols.min()) * 5
-                clst["color"] = cols
+                clst['color'] = cols
 
             out = []
-            clst = clst.sort_values("color")
+            clst = clst.sort_values('color')
             for idx in clst.index:
                 dat = clst.loc[idx].values
-                out.append(
-                    {
-                        "id": (str)(idx),
-                        "x": "{:f}".format(dat[0]),
-                        "y": "{:f}".format(dat[1]),
-                        "opacity": "0.5",
-                        "color": "{:f}".format(clst.loc[idx, "color"]),
-                    }
-                )
+                out.append({'id': (str)(idx), 
+                            'x': '{:f}'.format(dat[0]), 
+                            'y': '{:f}'.format(dat[1]),
+                            'opacity': '0.5', 
+                            'color': '{:f}'.format(clst.loc[idx, 'color'])})
 
             return out
         else:
@@ -283,7 +269,7 @@ class Controller:
         The frontend iterates through an ordered list that can change depending
         on the algorithm selected. This function returns the actual index of an
         instance (which might be 'obj2487' or simply '1') when given an array
-        index.
+        index. 
 
         Parameters
         ----------
@@ -300,7 +286,7 @@ class Controller:
 
     def get_index_from_original_id(self, objid):
         """
-        Does the reverse of get_original_id_from_index and returns the
+        Does the reverse of get_original_id_from_index and returns the 
         corresponding position of the object given its name.
 
         Parameters
@@ -342,7 +328,7 @@ class Controller:
 
         try:
             # Include the index by default
-            out_dict = {"index": idx}
+            out_dict = {'index': idx}
             if len(include_keywords) != 0:
                 cols = include_keywords
             else:
@@ -357,7 +343,7 @@ class Controller:
 
             for key in (list)(out_dict.keys()):
                 try:
-                    formatted_val = "%.3g" % out_dict[key]
+                    formatted_val = '%.3g' % out_dict[key]
                     out_dict[key] = formatted_val
                 except TypeError:  # Probably a string already
                     pass
@@ -381,18 +367,19 @@ class Controller:
             Coordinates
         """
         met = self.dataset.metadata
-        if "ra" in met and "dec" in met:
-            return {"ra": str(met.loc[idx, "ra"]), "dec": str(met.loc[idx, "dec"])}
+        if 'ra' in met and 'dec' in met:
+            return {'ra': str(met.loc[idx, 'ra']),
+                    'dec': str(met.loc[idx, 'dec'])}
         else:
             return {}
 
     def randomise_ml_scores(self, show_unlabelled_first):
         """
-        Puts the anomaly scores in a random order. If
+        Puts the anomaly scores in a random order. If 
         show_unlabelled_first is True, puts the unlabelled data up front.
         """
         if show_unlabelled_first:
-            self.anomaly_scores.sort_values("human_label", inplace=True)
+            self.anomaly_scores.sort_values('human_label', inplace=True)
             msk = self.anomaly_scores.human_label == -1
             inds_unlbl = np.random.permutation(self.anomaly_scores[msk].index)
             msk = self.anomaly_scores.human_label != -1
@@ -403,35 +390,32 @@ class Controller:
             inds = np.random.permutation(self.anomaly_scores.index)
             self.anomaly_scores = self.anomaly_scores.loc[inds]
 
-    def sort_ml_scores(self, column_to_sort_by="score", show_unlabelled_first=False):
+    def sort_ml_scores(self, column_to_sort_by='score',
+                       show_unlabelled_first=False):
         """
-        Sorts the anomaly scores by a particular column. If
+        Sorts the anomaly scores by a particular column. If 
         show_unlabelled_first is True, puts the unlabelled data up front (this
         is cheaper than reducing the data to only showing the unlabelled data)
         """
         columns = self.anomaly_scores.columns
 
         if column_to_sort_by in columns:
-            if show_unlabelled_first and "human_label" in columns:
+            if show_unlabelled_first and 'human_label' in columns:
                 self.anomaly_scores.sort_values(
-                    ["human_label", column_to_sort_by],
-                    inplace=True,
-                    ascending=[True, False],
-                )
+                    ['human_label', column_to_sort_by], 
+                    inplace=True, 
+                    ascending=[True, False])
             else:
-                if column_to_sort_by == "human_label":
+                if column_to_sort_by == 'human_label':
                     # Also order the index alphabetically to make it easier to
                     # look at specific objects
-                    self.anomaly_scores.rename_axis("Index", inplace=True)
+                    self.anomaly_scores.rename_axis('Index', inplace=True)
                     self.anomaly_scores.sort_values(
-                        [column_to_sort_by, "Index"],
-                        inplace=True,
-                        ascending=[False, True],
-                    )
+                        [column_to_sort_by, 'Index'], 
+                        inplace=True, ascending=[False, True])
                 else:
                     self.anomaly_scores.sort_values(
-                        column_to_sort_by, inplace=True, ascending=False
-                    )
+                        column_to_sort_by, inplace=True, ascending=False)
         else:
             print("Requested column not in ml_scores dataframe")
 

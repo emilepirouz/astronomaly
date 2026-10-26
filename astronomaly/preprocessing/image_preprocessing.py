@@ -107,57 +107,16 @@ def image_transform_scale(img):
     return (img - img.min()) / (img.max() - img.min())
 
 
-ASINH_SOFTENING = 0.1  # astropy AsinhStretch default
-LOG_A = 1000.0  # astropy LogStretch default
-
-
-def _asinh_stretch(scaled):
-    return np.arcsinh(scaled / ASINH_SOFTENING) / np.arcsinh(1.0 / ASINH_SOFTENING)
-
-
-def _log_stretch(scaled):
-    return np.log1p(LOG_A * scaled) / np.log1p(LOG_A)
-
-
 def image_transform_asinh_stretch(img):
-    """
-    The ms3 asinh channel on its own: min-max scale, then asinh stretch.
-
-    Parameters
-    ----------
-    img : np.ndarray
-        Input image
-
-    Returns
-    -------
-    np.ndarray
-        Stretched image in [0, 1]
-
-    """
-
-    return _asinh_stretch(image_transform_scale(img))
+    a = 0.1  # astropy AsinhStretch default
+    return np.arcsinh(image_transform_scale(img) / a) / np.arcsinh(1 / a)
 
 
 def image_transform_log_stretch(img):
-    """
-    The ms3 log channel on its own: min-max scale, then log stretch.
-
-    Parameters
-    ----------
-    img : np.ndarray
-        Input image
-
-    Returns
-    -------
-    np.ndarray
-        Stretched image in [0, 1]
-
-    """
-
-    return _log_stretch(image_transform_scale(img))
+    a = 1000  # astropy LogStretch default
+    return np.log1p(a * image_transform_scale(img)) / np.log1p(a)
 
 
-# Display stretches the frontend can switch between; these are the ms3 channels
 DISPLAY_STRETCHES = {
     'linear': image_transform_scale,
     'asinh': image_transform_asinh_stretch,
@@ -167,24 +126,12 @@ DISPLAY_STRETCHES = {
 
 def image_transform_multistretch(img):
     """
-    The ms3 input representation: linear, asinh and log stretches of a cutout
-    stacked as the three network channels, replacing grayscale triplication so
-    faint diffuse structure is visible to the encoders.
-
-    Parameters
-    ----------
-    img : np.ndarray
-        Input image
-
-    Returns
-    -------
-    np.ndarray
-        Three-channel float32 image (linear, asinh, log)
-
+    The ms3 representation: linear, asinh and log stretches stacked as the
+    three network channels (Pirouz 2026, Sec. 3.3).
     """
-
-    s = image_transform_scale(img)
-    return np.dstack([s, _asinh_stretch(s), _log_stretch(s)]).astype(np.float32)
+    return np.dstack([image_transform_scale(img),
+                      image_transform_asinh_stretch(img),
+                      image_transform_log_stretch(img)]).astype(np.float32)
 
 
 def image_transform_resize(img, new_shape):
