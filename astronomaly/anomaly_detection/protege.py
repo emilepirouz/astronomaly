@@ -4,11 +4,90 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 from scipy.special import ndtr
-from scipy.spatial.distance import pdist
+from scipy.spatial.distance import cdist, pdist
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.gaussian_process import GaussianProcessRegressor
-from sklearn.gaussian_process.kernels import WhiteKernel, Matern
+from sklearn.gaussian_process.kernels import (
+    Hyperparameter, Kernel, NormalizedKernelMixin, StationaryKernelMixin,
+    WhiteKernel)
 from astronomaly.base.base_pipeline import PipelineStage
+
+
+class WhitenedMatern(StationaryKernelMixin, NormalizedKernelMixin, Kernel):
+    """
+    Matern 3/2 kernel whose distance is computed in a partially whitened
+    input space: component j is divided by sigma_j ** whiten, where sigma
+    holds the pool's component standard deviations. The exponent whiten is
+    fitted by marginal likelihood with the length scale, on a linear scale
+    so that the search starts at 0, the plain kernel; at 1 every component
+    weighs alike (Pirouz et al. 2026, Sec. 5.2).
+    """
+
+    def __init__(self, sigma, length_scale=1.0,
+                 length_scale_bounds=(1e-5, 1e5), whiten=0.0,
+                 whiten_bounds=(0.0, 1.0)):
+        self.sigma = sigma
+        self.length_scale = length_scale
+        self.length_scale_bounds = length_scale_bounds
+        self.whiten = whiten
+        self.whiten_bounds = whiten_bounds
+
+    @property
+    def hyperparameter_length_scale(self):
+        return Hyperparameter('length_scale', 'numeric',
+                              self.length_scale_bounds)
+
+    @property
+    def hyperparameter_whiten(self):
+        return Hyperparameter('whiten', 'numeric', self.whiten_bounds)
+
+    @property
+    def theta(self):
+        theta = []
+        if not self.hyperparameter_length_scale.fixed:
+            theta.append(np.log(self.length_scale))
+        if not self.hyperparameter_whiten.fixed:
+            theta.append(self.whiten)
+        return np.array(theta)
+
+    @theta.setter
+    def theta(self, theta):
+        theta = list(theta)
+        if not self.hyperparameter_length_scale.fixed:
+            self.length_scale = np.exp(theta.pop(0))
+        if not self.hyperparameter_whiten.fixed:
+            self.whiten = theta.pop(0)
+
+    @property
+    def bounds(self):
+        bounds = []
+        if not self.hyperparameter_length_scale.fixed:
+            bounds.append(np.log(self.length_scale_bounds))
+        if not self.hyperparameter_whiten.fixed:
+            bounds.append(self.whiten_bounds)
+        return np.array(bounds, dtype=float).reshape(-1, 2)
+
+    def __call__(self, X, Y=None, eval_gradient=False):
+        scale = np.asarray(self.sigma) ** self.whiten
+        X = np.asarray(X, dtype=float) / scale
+        Y = X if Y is None else np.asarray(Y, dtype=float) / scale
+        if not eval_gradient:
+            u = np.sqrt(3) * cdist(X, Y) / self.length_scale
+            return (1 + u) * np.exp(-u)
+        sq = (X[:, None, :] - Y[None, :, :]) ** 2
+        u = np.sqrt(3) * np.sqrt(sq.sum(axis=2)) / self.length_scale
+        K = (1 + u) * np.exp(-u)
+        gradient = []
+        if not self.hyperparameter_length_scale.fixed:
+            gradient.append(u ** 2 * np.exp(-u))
+        if not self.hyperparameter_whiten.fixed:
+            gradient.append(3 / self.length_scale ** 2 * np.exp(-u)
+                            * (sq * np.log(self.sigma)).sum(axis=2))
+        return K, np.dstack(gradient)
+
+    def __repr__(self):
+        return '{0}(length_scale={1:.3g}, whiten={2:.3g})'.format(
+            self.__class__.__name__, self.length_scale, self.whiten)
 
 
 def expected_improvement(mean, std, max_val, tradeoff):
@@ -90,7 +169,13 @@ class GaussianProcess(PipelineStage):
             # Start the length-scale search at the labelled sources' median
             # separation (Pirouz 2026, Sec. 5.1)
             length_scale = np.median(pdist(X_labelled.to_numpy()))
-            kernel = Matern(length_scale=length_scale) + WhiteKernel()
+            # The farthest-first seeds fix only a lower bound on the length
+            # scale, so the whitening exponent is held at 0 on the first fit
+            # of a session (Pirouz et al. 2026, Sec. 5.2)
+            kernel = WhitenedMatern(
+                features.to_numpy().std(axis=0), length_scale=length_scale,
+                whiten_bounds='fixed' if self.estimator is None else (0., 1.)
+            ) + WhiteKernel()
             self.estimator = GaussianProcessRegressor(kernel=kernel)
             self.estimator.fit(X_labelled, y_labelled)
             scores, std = self.estimator.predict(features, return_std=True)

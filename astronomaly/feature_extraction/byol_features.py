@@ -19,6 +19,16 @@ except ImportError as e:
     installed to use this module."""
     raise ImportError(f"{err_string} \n {e}")  
 
+def three_channel_float(image):
+    """
+    Returns the float32 image as a (3, H, W) tensor without the 8-bit cast
+    of ToPILImage, replicating a single channel into three.
+    """
+    if image.dim() == 2:
+        image = image.unsqueeze(0).expand(3, -1, -1)
+    return image.float()
+
+
 class AstronomalyDataset(Dataset):
     def __init__(self, image_dataset, transform=None):
         """
@@ -63,6 +73,7 @@ class BYOL_Features(PipelineStage):
                 projection_layer_size=100,
                 normalize=False,
                 grayscale=True,
+                quantise=True,
                 base_learning_rate=5e-4,
                 n_epochs=100,
                 batch_size=32,
@@ -90,6 +101,10 @@ class BYOL_Features(PipelineStage):
             See code for details.
         projection_layer_size: int
             The size of the projection layer in the BYOL model.
+        quantise: bool
+            Whether to cast the input to an 8-bit image before the network
+            (the default, through ToPILImage). If False, the float32 cutout
+            is passed as is.
         normalize: bool
             Whether or not to normalize the features using standard resnet 
             normalization.
@@ -164,6 +179,7 @@ class BYOL_Features(PipelineStage):
         self.train_model = train_model
         self.labels = []
 
+
         # Default augmentation parameters
         default_augmentation_params = {
             "aug_rotation_p": 1,
@@ -199,16 +215,19 @@ class BYOL_Features(PipelineStage):
             self.device = torch.device("cpu")
 
         # Set up the transforms
-        transform_list = [transforms.ToPILImage()]
+        if quantise:
+            transform_list = [transforms.ToPILImage()]
 
-        if grayscale:
+            if grayscale:
+                transform_list += [
+                    transforms.Grayscale(num_output_channels=3)
+                    ]
             transform_list += [
-                transforms.Grayscale(num_output_channels=3)
+                transforms.ToTensor()
                 ]
-        transform_list += [
-            transforms.ToTensor()
-            ]
-        
+        else:
+            transform_list = [three_channel_float]
+
         if normalize:
             transform_list += [transforms.Normalize(
                 mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])]
@@ -249,6 +268,7 @@ class BYOL_Features(PipelineStage):
             self.scheduler = LambdaLR(self.opt, lr_lambda=self.lr_schedule_fn)
 
         if restart and load_model == False:
+            # You can't restart if the model is loaded
             load_model = True
 
         if load_model:
@@ -274,6 +294,7 @@ class BYOL_Features(PipelineStage):
             self.start_epoch = 0
             self.train_loss = []
             self.val_loss = []
+
 
     # Warmup + cosine decay
     def lr_schedule_fn(self, current_epoch):
