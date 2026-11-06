@@ -11,7 +11,7 @@ isolates the mechanism under test. Stochastic inits are averaged over --seeds
 runs (mean +/- std); pc1 is deterministic.
 
 Example
-  python audition.py --name furthest --init furthest_point --scorer gp --seeds 10
+  python audition.py --name furthest --init furthest_point --scorer gp
 """
 
 import argparse
@@ -136,7 +136,7 @@ def main():
     ap.add_argument("--name", required=True)
     ap.add_argument("--init", choices=list(INITS), default="furthest_point")
     ap.add_argument("--scorer", choices=list(SCORERS), default="gp")
-    ap.add_argument("--seeds", type=int, default=5)
+    ap.add_argument("--seeds", type=int, default=10)
     ap.add_argument(
         "--byol-parquet",
         default="/idia/users/emilepirouz/astronomaly_output/mgcls_byol/BYOL_Features.parquet",
@@ -144,7 +144,7 @@ def main():
     ap.add_argument(
         "--features-parquet",
         default=None,
-        help="pre-reduced features (e.g. synthetic); skips BYOL load + PCA",
+        help="a PCA cache to read instead of reducing --byol-parquet",
     )
     ap.add_argument("--catalogue", default="data/protege_catalogue.csv")
     ap.add_argument(
@@ -154,7 +154,7 @@ def main():
     ap.add_argument("--n-components", type=int, default=52)
     ap.add_argument("--initial-steps", type=int, default=10)
     ap.add_argument("--steps", type=int, default=10)
-    ap.add_argument("--n-labels", type=int, default=200)
+    ap.add_argument("--n-labels", type=int, default=300)
     ap.add_argument("--ei-tradeoff", type=float, default=3.0)
     args = ap.parse_args()
 
