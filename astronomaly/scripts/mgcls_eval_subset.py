@@ -1,7 +1,5 @@
-# MGCLS radio sources (1031-source evaluation subset) with pre-extracted ms3
-# BYOL features and Protege. No feature extraction, CPU only. Runs on ilifu
-# or on the local copies of the cluster artefacts (the subset's 20 FITS and
-# the BYOL parquet).
+# The 1031-source MGCLS evaluation subset with its ms3 BYOL features and
+# Protege, on ilifu or on the local copies in ~/tg7/ilifu_backup.
 from astronomaly.data_management import image_reader
 from astronomaly.preprocessing import image_preprocessing
 from astronomaly.anomaly_detection import protege
@@ -29,9 +27,6 @@ else:
         '~/tg7/astronomaly_output/mgcls_frontend_ms3/')
 
 os.makedirs(output_dir, exist_ok=True)
-
-display_transform_function = [image_preprocessing.image_transform_scale]
-
 force_rerun = False
 
 
@@ -39,7 +34,6 @@ def eval_catalogue():
     """The evaluation subset, its image names matched to the FITS on disk."""
     catalogue = pd.read_csv(catalogue_file).rename(
         columns={'obj_size_pixels': 'obj_size'})
-
     catalogue = catalogue[catalogue['evaluation_subset_author_ML_score'] != -1]
 
     # Match catalogue image names to the on-disk basenames (case differs)
@@ -57,7 +51,7 @@ def fits_dataset(catalogue):
         window_size=128,
         adaptive_sizing=True,
         min_window_size=0,
-        display_transform_function=display_transform_function,
+        display_transform_function=[image_preprocessing.image_transform_scale],
         display_image_size=424,
         suppress_printing=True,
         output_dir=output_dir,
@@ -66,10 +60,8 @@ def fits_dataset(catalogue):
 
 def run_pipeline():
     """Entry point called by the frontend's Controller."""
-
     catalogue = eval_catalogue()
     image_dataset = fits_dataset(catalogue)
-
     features_byol = pd.read_parquet(byol_parquet)
 
     pipeline_pca = pca.PCA_Decomposer(

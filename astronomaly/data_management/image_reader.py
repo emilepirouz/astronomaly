@@ -17,9 +17,6 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg as FigureCanvas  # n
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.figure import Figure
 
-SCALE_BAR_ARCMIN = (0.5, 1, 2, 5, 10, 20)
-CONTEXT_FACTOR = 5
-
 
 def convert_array_to_image(arr, plot_cmap='hot', interpolation='bicubic',
                            scale_bar=None):
@@ -684,18 +681,16 @@ class ImageDataset(Dataset):
 
     def get_context_data(self, idx, stretch=None):
         """
-        The field around a source, CONTEXT_FACTOR times the single-view
-        cutout, with that cutout outlined and a scale bar.
+        The field around a source, five times the single-view cutout, with
+        that cutout outlined and a scale bar.
         """
         disp_x, disp_y = self._display_half_extent(idx)
         header = self.images[self.metadata.loc[idx, 'original_image']].metadata
-        half_x = min(CONTEXT_FACTOR * disp_x, header['NAXIS1'] // 2)
-        half_y = min(CONTEXT_FACTOR * disp_y, header['NAXIS2'] // 2)
-
+        half_x = min(5 * disp_x, header['NAXIS1'] // 2)
+        half_y = min(5 * disp_y, header['NAXIS2'] // 2)
         width_arcmin = 2 * half_x * abs(header['CDELT1']) * 60
-        bar = max(a for a in SCALE_BAR_ARCMIN if a <= width_arcmin / 4)
+        bar = max(a for a in (0.5, 1, 2, 5, 10, 20) if a <= width_arcmin / 4)
         scale_bar = (bar / width_arcmin, f"{bar:g}′")
-
         return self._render_cutout(idx, half_x, half_y,
                                    (2 * disp_x, 2 * disp_y), stretch,
                                    scale_bar)

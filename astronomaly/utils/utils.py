@@ -544,7 +544,7 @@ def pca_based_initial_selection(features, N):
 def furthest_point_initial_selection(features, N, seed=0):
     """
     Initial sample by farthest-first traversal over the standardised
-    features, from a random first source (Pirouz 2026, Sec. 4.2).
+    features, from a random first source (Pirouz 2026).
     """
     rng = np.random.default_rng(seed)
     X = features.to_numpy()

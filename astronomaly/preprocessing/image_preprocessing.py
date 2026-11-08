@@ -127,7 +127,7 @@ DISPLAY_STRETCHES = {
 def image_transform_multistretch(img):
     """
     The ms3 representation: linear, asinh and log stretches stacked as the
-    three network channels (Pirouz 2026, Sec. 3.3).
+    three network channels (Pirouz 2026).
     """
     return np.dstack([image_transform_scale(img),
                       image_transform_asinh_stretch(img),

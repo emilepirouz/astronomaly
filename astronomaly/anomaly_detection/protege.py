@@ -15,12 +15,10 @@ from astronomaly.base.base_pipeline import PipelineStage
 
 class WhitenedMatern(StationaryKernelMixin, NormalizedKernelMixin, Kernel):
     """
-    Matern 3/2 kernel whose distance is computed in a partially whitened
-    input space: component j is divided by sigma_j ** whiten, where sigma
-    holds the pool's component standard deviations. The exponent whiten is
-    fitted by marginal likelihood with the length scale, on a linear scale
-    so that the search starts at 0, the plain kernel; at 1 every component
-    weighs alike (Pirouz et al. 2026, Sec. 5.2).
+    Matern 3/2 on inputs divided by sigma ** whiten, sigma the pool's
+    component standard deviations. whiten is fitted with the length scale,
+    on a linear scale so that the search starts at 0, the plain kernel
+    (Pirouz 2026).
     """
 
     def __init__(self, sigma, length_scale=1.0,
@@ -84,10 +82,6 @@ class WhitenedMatern(StationaryKernelMixin, NormalizedKernelMixin, Kernel):
             gradient.append(3 / self.length_scale ** 2 * np.exp(-u)
                             * (sq * np.log(self.sigma)).sum(axis=2))
         return K, np.dstack(gradient)
-
-    def __repr__(self):
-        return '{0}(length_scale={1:.3g}, whiten={2:.3g})'.format(
-            self.__class__.__name__, self.length_scale, self.whiten)
 
 
 def expected_improvement(mean, std, max_val, tradeoff):
@@ -167,11 +161,10 @@ class GaussianProcess(PipelineStage):
             acq = [1] * len(data)
         else:
             # Start the length-scale search at the labelled sources' median
-            # separation (Pirouz 2026, Sec. 5.1)
+            # separation (Pirouz 2026)
             length_scale = np.median(pdist(X_labelled.to_numpy()))
-            # The farthest-first seeds fix only a lower bound on the length
-            # scale, so the whitening exponent is held at 0 on the first fit
-            # of a session (Pirouz et al. 2026, Sec. 5.2)
+            # Whitening held at 0 on a session's first fit: the farthest-first
+            # seeds fix only a lower bound on the length scale
             kernel = WhitenedMatern(
                 features.to_numpy().std(axis=0), length_scale=length_scale,
                 whiten_bounds='fixed' if self.estimator is None else (0., 1.)
@@ -230,7 +223,7 @@ class GaussianProcess(PipelineStage):
 class RandomForest(PipelineStage):
     """
     Protege with a 200-tree random forest as the scorer; the uncertainty is
-    the spread of the per-tree predictions (Pirouz 2026, Sec. 5.2).
+    the spread of the per-tree predictions (Pirouz 2026).
     """
 
     def __init__(self, features, ei_tradeoff=0.5, **kwargs):
