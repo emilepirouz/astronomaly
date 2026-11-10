@@ -7,6 +7,7 @@ from datetime import datetime
 from functools import cache, lru_cache
 
 import holoviews as hv
+import pandas as pd
 import panel as pn
 import param
 from holoviews import streams
@@ -36,6 +37,7 @@ PREFS = {
 
 GRID_GAP = 5
 IMAGE_SIZE = 500  # px, the single image and the whole grid
+VIS_POINTS = 50_000  # the most the UMAP draws
 BOX_GAP = 4
 HALF = (IMAGE_SIZE - BOX_GAP) // 2
 FONT = '"IBM Plex Mono", "Courier New", monospace'
@@ -144,6 +146,7 @@ class AstronomalyApp(param.Parameterized):
     interpolation = param.Selector(default="bicubic", objects=["bicubic", "nearest"])
     extent = param.Integer(default=10, bounds=(1, 20))
     cold_start = param.Boolean(default=False)
+    retrained = param.Event()
 
     def __init__(self, controller):
         super().__init__()
@@ -312,7 +315,10 @@ class AstronomalyApp(param.Parameterized):
         scores = self.controller.anomaly_scores
         if "human_label" not in scores.columns:
             return 0
-        return int((scores.loc[self._ids, "human_label"] != -1).sum())
+        labels = scores["human_label"]
+        if self.cold_start:
+            labels = labels.loc[self._ids]
+        return int((labels != -1).sum())
 
     def _make_label_cb(self, label_value):
         def cb(_event):
@@ -374,7 +380,7 @@ class AstronomalyApp(param.Parameterized):
             self.controller.randomise_ml_scores(self._unlabelled_first)
         else:
             self.controller.sort_ml_scores(col, self._unlabelled_first)
-        self._ids = list(self.controller.anomaly_scores.index.astype(str))
+        self._ids = [str(i) for i in self.controller.anomaly_scores.index]
         self._order_select.value = self._unlabelled_first
         new_options = self._get_sort_options()  # a retrain adds score columns
         if list(new_options.values()) != list(self._sort_select.options.values()):
@@ -414,6 +420,7 @@ class AstronomalyApp(param.Parameterized):
                 f"{seconds:.1f}s, sorted by {self._column_name(self._sort_col)}",
                 level="success",
             )
+            self.param.trigger("retrained")
         else:
             self._log("retrain failed — no labels have been applied", level="error")
 
@@ -720,11 +727,18 @@ class AstronomalyApp(param.Parameterized):
         )
 
     def _get_vis_dataframe(self, color_col):
-        df = self.controller.visualisation.iloc[:, :2].copy()
-        df.columns = ["x", "y"]
-        df["id"] = df.index.astype(str)
+        df = self.controller.visualisation.iloc[:, :2]
         if self.cold_start:
             df = df.loc[self._ids]
+        elif len(df) > VIS_POINTS:  # a sample, plus the labelled and the queue's head
+            scores = self.controller.anomaly_scores
+            top = pd.Index(self._ids[:100])
+            if "human_label" in scores:
+                top = top.append(scores.index[scores["human_label"] != -1])
+            df = df.loc[self._vis_sample.append(top).unique()]
+        df = df.copy()
+        df.columns = ["x", "y"]
+        df["id"] = df.index.astype(str)
         if color_col in self.controller.anomaly_scores.columns:
             colors = self.controller.anomaly_scores.loc[df.index, color_col].astype(
                 float
@@ -743,6 +757,7 @@ class AstronomalyApp(param.Parameterized):
         """The UMAP panel: its own Bokeh document, other cells only update its models."""
         hv.extension("bokeh", logo=False)
         xy = self.controller.visualisation.iloc[:, :2]
+        self._vis_sample = xy.sample(min(VIS_POINTS, len(xy)), random_state=0).index
         pad = 0.05 * (xy.max() - xy.min())
         xlim, ylim = zip(xy.min() - pad, xy.max() + pad)  # all objects, cold start too
 
@@ -817,8 +832,16 @@ class AstronomalyApp(param.Parameterized):
 
         def redraw(_event=None):
             nonlocal df
-            df = self._get_vis_dataframe(color_select.value)
-            count.object = f"{len(df)} objects"
+            new = self._get_vis_dataframe(color_select.value)
+            if not new.index.equals(df.index):
+                sel_stream.reset()  # the old selection indexes the old points
+            df = new
+            total = len(xy)
+            count.object = (
+                f"{len(df)} objects"
+                if len(df) == total
+                else f"{len(df)} of {total} objects"
+            )
             pipe.send(df)
 
         color_select = self._select({}, redraw)
@@ -835,14 +858,13 @@ class AstronomalyApp(param.Parameterized):
         search.param.watch(on_search, "value")
 
         def on_cold_start(_event=None):
-            sel_stream.reset()  # the old selection indexes the old points
             cols = [] if self.cold_start else self._score_columns()
             color_select.options = {self._column_name(c): c for c in cols}
             color_select.value = cols[0] if cols else None
             color_select.visible = not self.cold_start
             redraw()
 
-        self.param.watch(redraw, "cmap")
+        self.param.watch(redraw, ["cmap", "retrained"])
         self.param.watch(
             lambda e: clicked and show(clicked), ["stretch", "cmap", "interpolation"]
         )

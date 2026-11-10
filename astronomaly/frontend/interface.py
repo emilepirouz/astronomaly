@@ -137,8 +137,9 @@ class Controller:
         ml_df = ml_df.astype({'human_label': 'int'})
 
         self.active_learning.save(
-            ml_df, os.path.join(self.active_learning.output_dir, 
-                                'ml_scores.csv'), file_format='csv')
+            ml_df[ml_df['human_label'] != -1],
+            os.path.join(self.active_learning.output_dir, 'ml_scores.csv'),
+            file_format='csv')
 
     def run_active_learning(self):
         """

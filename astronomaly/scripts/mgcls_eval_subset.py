@@ -84,9 +84,9 @@ def run_pipeline():
             index_col=0,
             dtype={'human_label': 'int'})
         df.index = df.index.astype('str')
-        if len(anomalies) == len(df):
-            anomalies = pd.concat(
-                (anomalies, df['human_label']), axis=1, join='inner')
+        if df.index.isin(anomalies.index).all():
+            anomalies['human_label'] = df['human_label'].reindex(
+                anomalies.index, fill_value=-1)
     except FileNotFoundError:
         pass
 

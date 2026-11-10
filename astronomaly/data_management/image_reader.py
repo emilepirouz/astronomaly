@@ -704,6 +704,10 @@ class ImageDataset(Dataset):
                                    (2 * disp_x, 2 * disp_y), stretch,
                                    scale_bar, cmap, interpolation)
 
+    def augment(self, idx, cutout):
+        """Hook for datasets that alter a cutout before display."""
+        return cutout
+
     def _render_cutout(self, idx, half_x, half_y, box, stretch,
                        scale_bar=None, cmap=None, interpolation=None):
         this_image = self.images[self.metadata.loc[idx, 'original_image']]
@@ -733,7 +737,7 @@ class ImageDataset(Dataset):
         img_data = this_image.get_image_data(ystart, yend, xstart, xend)
         cutout[ystart - ymin:yend - ymin,
                xstart - xmin:xend - xmin] = img_data
-        cutout = np.nan_to_num(cutout)
+        cutout = self.augment(idx, np.nan_to_num(cutout))
 
         if stretch is None:
             cutout = apply_transform(cutout, self.display_transform_function)

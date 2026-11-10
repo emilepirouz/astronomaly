@@ -171,7 +171,11 @@ class GaussianProcess(PipelineStage):
             ) + WhiteKernel()
             self.estimator = GaussianProcessRegressor(kernel=kernel)
             self.estimator.fit(X_labelled, y_labelled)
-            scores, std = self.estimator.predict(features, return_std=True)
+            # In chunks: the kernel against a million-source pool is gigabytes
+            chunks = [self.estimator.predict(features[i:i + 100000],
+                                             return_std=True)
+                      for i in range(0, len(features), 100000)]
+            scores, std = map(np.concatenate, zip(*chunks))
             max_val = np.max(y_labelled)
 
             acq = expected_improvement(scores, std, max_val,

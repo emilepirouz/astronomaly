@@ -177,8 +177,8 @@ class PipelineStage(object):
         """
         try:
             hash_per_row = hash_pandas_object(data)
-            total_hash = hash_pandas_object(pd.DataFrame(
-                [hash_per_row.values]))
+            total_hash = hash_pandas_object(pd.Series(
+                [hash_per_row.values.tobytes()]))
         except TypeError:
             # Input data is not already a pandas dataframe
             # Most likely it's an image (np.array)
