@@ -476,8 +476,9 @@ class ImageDataset(Dataset):
             self.create_catalogue()
         else:
             self.convert_catalogue_to_metadata()
-            print('A catalogue of ', len(self.metadata),
-                  'sources has been provided.')
+            if not suppress_printing:
+                print('A catalogue of', len(self.metadata),
+                      'sources has been provided.')
 
         if 'original_image' in self.metadata.columns:
             for img in np.unique(self.metadata.original_image):
@@ -657,7 +658,8 @@ class ImageDataset(Dataset):
         win_x, win_y = self._display_window(idx)
         return int(win_x * 1.5), int(win_y * 1.5)
 
-    def get_display_data(self, idx, stretch=None):
+    def get_display_data(self, idx, stretch=None, cmap=None,
+                         interpolation=None):
         """
         Returns a single instance of the dataset in a form that is ready to be
         displayed by the web front end.
@@ -668,6 +670,10 @@ class ImageDataset(Dataset):
             Index (should be a string to avoid ambiguity)
         stretch : str, optional
             Key into DISPLAY_STRETCHES; None uses display_transform_function
+        cmap : str or Colormap, optional
+            Overrides plot_cmap
+        interpolation : str, optional
+            Overrides display_interpolation
 
         Returns
         -------
@@ -677,26 +683,29 @@ class ImageDataset(Dataset):
 
         half_x, half_y = self._display_half_extent(idx)
         box = self._display_window(idx) if self.plot_square else None
-        return self._render_cutout(idx, half_x, half_y, box, stretch)
+        return self._render_cutout(idx, half_x, half_y, box, stretch,
+                                   cmap=cmap, interpolation=interpolation)
 
-    def get_context_data(self, idx, stretch=None):
+    def get_field_data(self, idx, stretch=None, cmap=None,
+                       interpolation=None, extent=10):
         """
-        The field around a source, five times the single-view cutout, with
+        The field around a source, extent times the single-view cutout, with
         that cutout outlined and a scale bar.
         """
         disp_x, disp_y = self._display_half_extent(idx)
         header = self.images[self.metadata.loc[idx, 'original_image']].metadata
-        half_x = min(5 * disp_x, header['NAXIS1'] // 2)
-        half_y = min(5 * disp_y, header['NAXIS2'] // 2)
+        half_x = min(extent * disp_x, header['NAXIS1'] // 2)
+        half_y = min(extent * disp_y, header['NAXIS2'] // 2)
         width_arcmin = 2 * half_x * abs(header['CDELT1']) * 60
-        bar = max(a for a in (0.5, 1, 2, 5, 10, 20) if a <= width_arcmin / 4)
+        bar = max((a for a in (0.1, 0.2, 0.5, 1, 2, 5, 10, 20)
+                   if a <= width_arcmin / 4), default=0.1)
         scale_bar = (bar / width_arcmin, f"{bar:g}′")
         return self._render_cutout(idx, half_x, half_y,
                                    (2 * disp_x, 2 * disp_y), stretch,
-                                   scale_bar)
+                                   scale_bar, cmap, interpolation)
 
     def _render_cutout(self, idx, half_x, half_y, box, stretch,
-                       scale_bar=None):
+                       scale_bar=None, cmap=None, interpolation=None):
         this_image = self.images[self.metadata.loc[idx, 'original_image']]
         x0 = self.metadata.loc[idx, 'x']
         y0 = self.metadata.loc[idx, 'y']
@@ -760,15 +769,18 @@ class ImageDataset(Dataset):
             t = 2
             hw = min(round(box[0] * cutout.shape[1] / tot_size_x / 2), cx - t)
             hh = min(round(box[1] * cutout.shape[0] / tot_size_y / 2), cy - t)
-            mx = cutout.max()
-            cutout[cy - hh - t:cy + hh + t, cx - hw - t:cx - hw] = mx
-            cutout[cy - hh - t:cy + hh + t, cx + hw:cx + hw + t] = mx
-            cutout[cy - hh - t:cy - hh, cx - hw:cx + hw] = mx
-            cutout[cy + hh:cy + hh + t, cx - hw:cx + hw] = mx
+            ring = np.zeros(cutout.shape[:2], dtype=bool)
+            ring[cy - hh - t:cy + hh + t, cx - hw - t:cx + hw + t] = True
+            ring[cy - hh:cy + hh, cx - hw:cx + hw] = False
+            if cutout.ndim == 2:  # colour it here so the ring inverts in RGB
+                colormap = mpl.colormaps.get_cmap(cmap or self.plot_cmap)
+                cutout = colormap(mpl.colors.Normalize()(cutout))[..., :3]
+            cutout[ring] = cutout.max() - cutout[ring]
 
-        return convert_array_to_image(cutout, plot_cmap=self.plot_cmap,
-                                      interpolation=self.display_interpolation,
-                                      scale_bar=scale_bar)
+        return convert_array_to_image(
+            cutout, plot_cmap=cmap or self.plot_cmap,
+            interpolation=interpolation or self.display_interpolation,
+            scale_bar=scale_bar)
 
 
 class ImageThumbnailsDataset(Dataset):

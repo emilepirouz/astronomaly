@@ -28,6 +28,7 @@ class Controller:
         self.visualisation = None
         self.module_name = None
         self.active_learning = None
+        self.seeds = None
         self.current_index = 0  # Index in the anomalies list
         # A dictionary to be used by the frontend for column names when 
         # colouring the visualisation plot
@@ -56,6 +57,8 @@ class Controller:
         self.features = pipeline_dict['features']
         self.anomaly_scores = pipeline_dict['anomaly_scores']
         self.initial_scores = self.anomaly_scores['score'].copy()
+        if 'seeds' in list(pipeline_dict.keys()):
+            self.seeds = pipeline_dict['seeds']
         if 'visualisation' in list(pipeline_dict.keys()):
             self.visualisation = pipeline_dict['visualisation']
         if 'active_learning' in list(pipeline_dict.keys()):
@@ -91,11 +94,11 @@ class Controller:
         except KeyError:
             return None
 
-    def get_context_data(self, idx, stretch=None):
+    def get_field_data(self, idx, **kwargs):
         """
-        Calls the underlying Dataset's get_context_data (FITS images only).
+        Calls the underlying Dataset's get_field_data (FITS images only).
         """
-        return self.dataset.get_context_data(idx, stretch=stretch)
+        return self.dataset.get_field_data(idx, **kwargs)
 
     def get_features(self, idx):
         """

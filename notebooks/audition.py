@@ -14,27 +14,24 @@ from astronomaly.utils.utils import (
 
 
 def random_selection(features, n, seed):
-    scores = pd.DataFrame(0, index=features.index, columns=["score"])
-    scores.iloc[np.random.default_rng(seed).choice(len(features), n, replace=False)] = 5
-    return scores.sort_values("score", ascending=False)
+    rng = np.random.default_rng(seed)
+    return features.index[rng.choice(len(features), n, replace=False)]
 
 
 INITS = {
-    "pc1": lambda features, n, seed: pca_based_initial_selection(features, n),
+    "pc1": lambda features, n, seed: pca_based_initial_selection(features, n).index[:n],
     "furthest_point": furthest_point_initial_selection,
     "random": random_selection,
 }
 SCORERS = {"gp": protege.GaussianProcess, "rf": protege.RandomForest}
 
 
-def run_al(features, labels, scores, scorer, output_dir, n_labels):
+def run_al(features, labels, seeds, scorer, output_dir, n_labels):
     """The scores frame after every batch of 10 labels, keyed by label count."""
-    scores = scores.copy()
-    scores["human_label"] = -1
-    scores = scores.sort_values("score", ascending=False)
+    scores = pd.DataFrame(-1, index=features.index, columns=["human_label"])
     model = scorer(features, force_rerun=True, output_dir=output_dir, ei_tradeoff=3)
     snapshots = {}
-    batch = scores.index[:10]  # cold start
+    batch = seeds  # cold start
     for n in range(10, n_labels + 1, 10):
         scores.loc[batch, "human_label"] = labels.loc[batch, "human_label"]
         out = model.run(model.combine_data_frames(features, scores))

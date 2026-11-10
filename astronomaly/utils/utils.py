@@ -554,7 +554,4 @@ def furthest_point_initial_selection(features, N, seed=0):
     for _ in range(N - 1):
         chosen.append(int(dist.argmax()))
         dist = np.minimum(dist, np.linalg.norm(X - X[chosen[-1]], axis=1))
-
-    anomalies = pd.DataFrame(0, index=features.index, columns=['score'])
-    anomalies.loc[features.index[chosen]] = 5
-    return anomalies.sort_values('score', ascending=False)
+    return features.index[chosen]

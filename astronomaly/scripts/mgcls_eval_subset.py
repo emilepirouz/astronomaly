@@ -70,7 +70,8 @@ def run_pipeline():
     # PCA is fitted on all 6095 sources, then cut to the subset
     features = features.loc[catalogue['objid']]
 
-    anomalies = furthest_point_initial_selection(features, 10)
+    seeds = furthest_point_initial_selection(features, 10)
+    anomalies = pd.DataFrame(0, index=features.index, columns=['score'])
 
     pipeline_active_learning = protege.GaussianProcess(
         features, output_dir=output_dir, force_rerun=force_rerun, ei_tradeoff=3
@@ -97,5 +98,6 @@ def run_pipeline():
     return {'dataset': image_dataset,
             'features': features,
             'anomaly_scores': anomalies,
+            'seeds': seeds,
             'visualisation': vis_plot,
             'active_learning': pipeline_active_learning}
