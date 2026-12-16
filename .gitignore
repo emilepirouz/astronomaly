@@ -38,3 +38,5 @@ node_modules*
 
 .idea/*
 .ipynb_checkpoints/
+
+notebooks/data/protege_catalogue.csv
