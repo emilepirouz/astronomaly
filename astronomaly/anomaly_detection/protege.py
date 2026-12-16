@@ -163,15 +163,12 @@ class GaussianProcess(PipelineStage):
             # Start the length-scale search at the labelled sources' median
             # separation (Pirouz 2026)
             length_scale = np.median(pdist(X_labelled.to_numpy()))
-            # Whitening held at 0 on a session's first fit: the farthest-first
-            # seeds fix only a lower bound on the length scale
             kernel = WhitenedMatern(
                 features.to_numpy().std(axis=0), length_scale=length_scale,
                 whiten_bounds='fixed' if self.estimator is None else (0., 1.)
             ) + WhiteKernel()
             self.estimator = GaussianProcessRegressor(kernel=kernel)
             self.estimator.fit(X_labelled, y_labelled)
-            # In chunks: the kernel against a million-source pool is gigabytes
             chunks = [self.estimator.predict(features[i:i + 100000],
                                              return_std=True)
                       for i in range(0, len(features), 100000)]

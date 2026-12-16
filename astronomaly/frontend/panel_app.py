@@ -7,7 +7,6 @@ from datetime import datetime
 from functools import cache, lru_cache
 
 import holoviews as hv
-import pandas as pd
 import panel as pn
 import param
 from holoviews import streams
@@ -37,7 +36,6 @@ PREFS = {
 
 GRID_GAP = 5
 IMAGE_SIZE = 500  # px, the single image and the whole grid
-VIS_POINTS = 50_000  # the most the UMAP draws
 BOX_GAP = 4
 HALF = (IMAGE_SIZE - BOX_GAP) // 2
 FONT = '"IBM Plex Mono", "Courier New", monospace'
@@ -137,7 +135,10 @@ class AstronomalyApp(param.Parameterized):
 
     current_index = param.Integer(default=0)
     view_mode = param.Selector(default="single", objects=["single", "grid", "field"])
-    stretch = param.Selector(default="linear", objects=list(DISPLAY_STRETCHES))
+    stretch = param.Selector(
+        default="linear",
+        objects={k.replace("linear", "lin"): k for k in DISPLAY_STRETCHES},
+    )
     cmap = param.Selector(default="magma", objects=list(CMAPS))
     outline = param.Selector(
         default="automatic", objects=["automatic", "red", "green", "blue", "white"]
@@ -315,10 +316,7 @@ class AstronomalyApp(param.Parameterized):
         scores = self.controller.anomaly_scores
         if "human_label" not in scores.columns:
             return 0
-        labels = scores["human_label"]
-        if self.cold_start:
-            labels = labels.loc[self._ids]
-        return int((labels != -1).sum())
+        return int((scores.loc[self._ids, "human_label"] != -1).sum())
 
     def _make_label_cb(self, label_value):
         def cb(_event):
@@ -380,7 +378,7 @@ class AstronomalyApp(param.Parameterized):
             self.controller.randomise_ml_scores(self._unlabelled_first)
         else:
             self.controller.sort_ml_scores(col, self._unlabelled_first)
-        self._ids = [str(i) for i in self.controller.anomaly_scores.index]
+        self._ids = list(self.controller.anomaly_scores.index.astype(str))
         self._order_select.value = self._unlabelled_first
         new_options = self._get_sort_options()  # a retrain adds score columns
         if list(new_options.values()) != list(self._sort_select.options.values()):
@@ -727,18 +725,11 @@ class AstronomalyApp(param.Parameterized):
         )
 
     def _get_vis_dataframe(self, color_col):
-        df = self.controller.visualisation.iloc[:, :2]
-        if self.cold_start:
-            df = df.loc[self._ids]
-        elif len(df) > VIS_POINTS:  # a sample, plus the labelled and the queue's head
-            scores = self.controller.anomaly_scores
-            top = pd.Index(self._ids[:100])
-            if "human_label" in scores:
-                top = top.append(scores.index[scores["human_label"] != -1])
-            df = df.loc[self._vis_sample.append(top).unique()]
-        df = df.copy()
+        df = self.controller.visualisation.iloc[:, :2].copy()
         df.columns = ["x", "y"]
         df["id"] = df.index.astype(str)
+        if self.cold_start:
+            df = df.loc[self._ids]
         if color_col in self.controller.anomaly_scores.columns:
             colors = self.controller.anomaly_scores.loc[df.index, color_col].astype(
                 float
@@ -757,7 +748,6 @@ class AstronomalyApp(param.Parameterized):
         """The UMAP panel: its own Bokeh document, other cells only update its models."""
         hv.extension("bokeh", logo=False)
         xy = self.controller.visualisation.iloc[:, :2]
-        self._vis_sample = xy.sample(min(VIS_POINTS, len(xy)), random_state=0).index
         pad = 0.05 * (xy.max() - xy.min())
         xlim, ylim = zip(xy.min() - pad, xy.max() + pad)  # all objects, cold start too
 

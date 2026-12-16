@@ -117,10 +117,22 @@ def image_transform_log_stretch(img):
     return np.log1p(a * image_transform_scale(img)) / np.log1p(a)
 
 
+def image_transform_equalise_stretch(img):
+    """
+    Histogram equalisation of the pixels above median + 3 sigma; the rest
+    maps to zero (Pirouz 2026).
+    """
+    _, median, std = sigma_clipped_stats(img)
+    counts, edges = np.histogram(img[img > median + 3 * std], bins=256)
+    cdf = np.append(0, np.cumsum(counts)) / counts.sum()
+    return np.interp(img, edges, cdf)
+
+
 DISPLAY_STRETCHES = {
     'linear': image_transform_scale,
     'asinh': image_transform_asinh_stretch,
     'log': image_transform_log_stretch,
+    'eql3': image_transform_equalise_stretch,
 }
 
 

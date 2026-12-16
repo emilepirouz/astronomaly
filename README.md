@@ -76,7 +76,7 @@ https://astronomaly.readthedocs.io/en/latest/
 
 Please cite Lochner and Bassett (2020) if you use Astronomaly (https://arxiv.org/abs/2010.11202).<br>
 Please also cite Lochner and Rudnick (2024) if you use Protege (https://arxiv.org/abs/2411.04188). <br>
-The Jupyter notebook frontend and this fork's changes to Protege (multi-stretch input, whitened furthest-point initialisation, median length-scale start, and a random-forest scorer for comparison) are described in E. N. Pirouz (2026), *Astronomaly Protégé: Improving Anomaly Discovery in Extragalactic Radio Surveys*, Honours thesis, Department of Computer Science, Stellenbosch University; comments in the code cite it as (Pirouz 2026).<br>
+The Jupyter notebook frontend and this fork's changes to Protege (multi-stretch input, whitened furthest-point initialisation, median length-scale start, a fitted whitening exponent in the Gaussian process kernel, and a random-forest scorer for comparison) are described in E. N. Pirouz (2026), *Astronomaly Protégé: Improving Anomaly Discovery in Extragalactic Radio Surveys*, Honours thesis, Department of Computer Science, Stellenbosch University; comments in the code cite it as (Pirouz 2026).<br>
 Thank you to Sara Webb for designing the logo!
 
 
