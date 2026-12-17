@@ -11,6 +11,11 @@ A flexible framework for anomaly detection in astronomy.<br>
 Astronomaly is made up of two components: a python backend housed under "astronomaly", which can be used as a standalone library
 or in conjunction with the JavaScript frontend, housed under "webapp".
 
+## This fork
+
+This is a fork of [Astronomaly](https://github.com/MichelleLochner/astronomaly) that modifies Protege, its active learning loop, and adds a Jupyter notebook frontend.
+The changes are described in Pirouz, Grobler and Lochner, *Astronomaly Protege: Improving Anomaly Discovery in Extragalactic Radio Surveys*; the tag `v2.1-pasa` is the version the paper used.
+
 ## Warning
 
 Astronomaly is being actively developed and may contain bugs or instabilities! I strongly recommend getting in touch with me if you're planning to use the code so I can help support you. Also if you're looking for light curve analysis (such as used in https://arxiv.org/abs/2008.04666), this is still being worked into Astronomaly and will be supported in future.
@@ -76,7 +81,7 @@ https://astronomaly.readthedocs.io/en/latest/
 
 Please cite Lochner and Bassett (2020) if you use Astronomaly (https://arxiv.org/abs/2010.11202).<br>
 Please also cite Lochner and Rudnick (2024) if you use Protege (https://arxiv.org/abs/2411.04188). <br>
-The Jupyter notebook frontend and this fork's changes to Protege (multi-stretch input, whitened furthest-point initialisation, median length-scale start, a fitted whitening exponent in the Gaussian process kernel, and a random-forest scorer for comparison) are described in E. N. Pirouz (2026), *Astronomaly Protégé: Improving Anomaly Discovery in Extragalactic Radio Surveys*, Honours thesis, Department of Computer Science, Stellenbosch University; comments in the code cite it as (Pirouz 2026).<br>
+The Jupyter notebook frontend and this fork's changes to Protege (multi-stretch input, whitened furthest-point initialisation, median length-scale start, a fitted whitening exponent in the Gaussian process kernel, and a random-forest scorer for comparison) are described in Pirouz, Grobler and Lochner, *Astronomaly Protege: Improving Anomaly Discovery in Extragalactic Radio Surveys*, and in the Honours thesis of the same title (E. N. Pirouz 2026, Department of Computer Science, Stellenbosch University); comments in the code cite the thesis as (Pirouz 2026).<br>
 Thank you to Sara Webb for designing the logo!
 
 
